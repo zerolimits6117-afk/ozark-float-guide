@@ -123,14 +123,39 @@ function tilesFor(r) {
 const mb = kb => kb < 1024 ? "1 MB" : Math.round(kb / 1024) + " MB";
 const setKept = (id, v) => { if (v) mapsKept[id] = v; else delete mapsKept[id]; store.set("maps", mapsKept); };
 const sizes = {}; const sizeOf = r => sizes[r.id] ??= tilesFor(r).length;
-function mapBoxHTML(r) {
-  const k = mapsKept[r.id], pc = job?.id === r.id ? job.n / job.of : k ? k.n / k.of : 0, p = Math.min(99, Math.floor(pc * 100));
-  if (job?.id === r.id) return `<b>Saving the map: ${p}%</b><div class="prog"><i style="width:${p}%"></i></div><p class="small mute">Keep the app open until it finishes.</p><button class="btn alt" data-act="stopmap">Stop</button>`;
-  if (mapDone(r.id)) return `<b class="st good">Map saved for offline</b><p class="small mute">The river, access points and roads nearby will show with no signal. Uses ${mb(k.kb)} on this phone.</p>`;
-  if (k?.n) return `<b class="st low">Map only ${p}% saved</b><p class="small mute">Finish while you have a good signal. It picks up where it stopped.</p><button class="btn" data-act="savemap" data-r="${r.id}">Finish saving</button>`;
-  return `<b>No signal at the river?</b><p class="small mute">Save this river's map before you leave home. About ${mb(sizeOf(r) * TILE_KB)}, so Wi-Fi is best.</p><button class="btn" data-act="savemap" data-r="${r.id}">Save offline map</button>`;
+// Everything a float needs with no signal, in one box with one button.
+let packing = null;
+const planNow = r => { if (route === "float" && ready?.r === r.id) return {a: r.pts[ready.a], b: r.pts[ready.b]}; return planOf(r); };
+function packRows(r) {
+  const {a, b} = planNow(r), k = mapsKept[r.id], gid = gaugeFor(r, a.mi), g = DATA.gauges[gid], v = reading(gid), w = store.get("wx." + r.id, null), wh = w ? (Date.now() - w.at) / 36e5 : 1e9, bk = bikeFor(r, a, b);
+  return [
+    ["map", mapDone(r.id) ? "good" : "low", mapDone(r.id) ? `Map saved, ${mb(k.kb)}` : k?.n ? `Map only ${Math.min(99, Math.floor(k.n / k.of * 100))}% saved` : `Map not saved, about ${mb(sizeOf(r) * TILE_KB)}`],
+    ["water", g.dam || g.none ? "na" : ageH(v) < 3 ? "good" : "low", g.dam ? "Dam controlled, so check the release schedule yourself" : g.none ? "No gauge here, so ask locally about the water" : v ? `Water level read ${ago(ageH(v))}` : "No water level yet"],
+    ["weather", wh < 6 ? "good" : "low", w ? `Forecast saved ${ago(wh)}` : "Forecast not saved"],
+    ["bike", bk?.x ? "good" : "low", bk?.x ? "Bike route and hills saved" : bk ? "Bike route saved, without hills" : "Bike route not saved"]
+  ];
 }
-const mapBox = r => CAN_SAVE ? `<div class="keep" data-keep="${r.id}">${mapBoxHTML(r)}</div>` : PREVIEW ? `<p class="small mute">On your phone, you can save this river's map here for when there's no signal.</p>` : "";
+function mapBoxHTML(r) {
+  const rows = packRows(r), all = rows.every(x => x[1] !== "low"), wet = rating(gaugeFor(r, planNow(r).a.mi)).cls === "high", saving = job?.id === r.id, p = saving ? Math.min(99, Math.floor(job.n / job.of * 100)) : 0, busy = saving || packing === r.id;
+  const list = rows.map(([k, c, t]) => `<div class="st ${c}" data-row="${k}">${k === "map" && saving ? `Saving the map: ${p}%` : t}</div>`).join("");
+  return `<b>${busy ? "Getting you ready…" : wet ? "River is too high. Don't launch." : all ? "Ready for the river" : "Ready for the river?"}</b>${list}${saving ? `<div class="prog"><i style="width:${p}%"></i></div>` : ""}<p class="small mute">${busy ? "Keep the app open until it finishes." : all ? "All of this opens with no signal. Update it the morning you go." : "One tap saves all of this to your phone for when there's no signal. Wi-Fi is best."}</p>${saving ? `<button class="btn alt" data-act="stopmap">Stop saving the map</button>` : busy ? "" : `<button class="btn${all ? " alt" : ""}" data-act="pack" data-r="${r.id}">${all ? "Update it" : "Get me ready"}</button>`}`;
+}
+async function pack(r) {
+  if (packing || job) return toast(`Still working on ${R[packing || job.id].name}.`);
+  const {a, b} = planNow(r); packing = r.id; paintKeep(); let bad = [];
+  const step = (name, p) => p.catch(e => { bad.push(name); console.warn("ready:", name, String(e)); }).then(paintKeep);
+  await Promise.all([
+    step("water level", loadLevels().then(async () => { for (let i = 0; netState === "busy" && i < 80; i++) await nap(500); if (netState === "fail") throw Error("no answer"); })),
+    step("forecast", getWx(r, a.ll)),
+    bikeFor(r, a, b)?.x ? null : step("bike route", hillsFor(r, a, b)),
+    mapDone(r.id) ? null : saveMap(r).then(ok => { if (!ok) bad.push("map"); })
+  ]);
+  packing = null;
+  if (!/^(float|map)$/.test(route) && !V.contains(document.activeElement?.closest("select,input"))) render(true); else paintKeep();
+  const high = rating(gaugeFor(r, a.mi)).cls === "high";
+  toast(high ? "Saved, but the river is too high. Stay off it." : bad.length ? `Didn't get: ${bad.join(", ")}. Try again with a better signal.` : "You're ready for the river");
+}
+const mapBox = r => CAN_SAVE ? `<div class="keep" data-keep="${r.id}">${mapBoxHTML(r)}</div>` : PREVIEW ? `<p class="small mute">On your phone, one tap here saves the map, water level, forecast and bike route for when there's no signal.</p>` : "";
 const paintKeep = () => document.querySelectorAll("[data-keep]").forEach(e => { e.innerHTML = mapBoxHTML(R[e.dataset.keep]); });
 async function getTile(u, stop) {
   for (let k = 0; ; k++) { const c = new AbortController(), t = setTimeout(() => c.abort(), 20000), end = () => c.abort(); stop.addEventListener("abort", end);
@@ -138,7 +163,6 @@ async function getTile(u, stop) {
     catch (e) { if (k >= 2 || stop.aborted) throw e; await nap(1000 * (k + 1)); } finally { clearTimeout(t); stop.removeEventListener("abort", end); } }
 }
 async function saveMap(r) {
-  if (job) return toast(`Still saving ${R[job.id].name}. One map at a time.`);
   const ac = new AbortController(), me = job = {id: r.id, n: 0, of: sizeOf(r), ac}; let kb = 0, why = null, awakeLock = null, last = 0; paintKeep();
   try {
     navigator.storage?.persist?.().catch(() => {}); // ask the phone not to clear it when space runs short
@@ -154,8 +178,8 @@ async function saveMap(r) {
   awakeLock?.release?.().catch(() => {}); if (trip) awake();
   setKept(r.id, me.n ? {n: me.n, of: me.of, kb: Math.round(kb), at: Date.now()} : null); job = null;
   if (why) console.warn("map:", String(why));
-  toast(mapDone(r.id) ? `${r.name} map saved` : why ? why.name === "QuotaExceededError" ? "This phone is out of space. Remove a saved map in My trips, then try again." : "The signal dropped, so the map isn't finished. Try again on Wi-Fi." : "Stopped. You can finish it later.");
-  mapDone(r.id) && !/^(float|map)$/.test(route) ? render(true) : paintKeep();
+  if (why?.name === "QuotaExceededError") setTimeout(() => toast("This phone is out of space. Remove a saved map in My trips, then try again."), 3600);
+  paintKeep(); return mapDone(r.id);
 }
 async function dropMap(id) { if (job?.id === id) return toast("This map is still saving. Stop it first."); await caches.delete(mapStore(id)); setKept(id, null); toast("Map removed"); render(true); }
 // Phones can clear saved files. Count them on open, so the app never says a map is there when it isn't.
@@ -188,6 +212,21 @@ function dots(m, r, a, b) {
      .bindPopup(`<b>${esc(p.name)}</b><br>Mile ${r.approx ? "about " : ""}${p.mi}${p.type === "hazard" ? " · hazard" : p.type === "private" ? " · private, ask first" : ""}${p.note ? "<br>" + esc(p.note) : ""}`); }
 }
 function floatLine(r, a, b) { let i = snap(r, a.ll).i, j = snap(r, b.ll).i; if (j < i) [i, j] = [j, i]; return [a.ll, ...r.line.slice(i + 1, j + 1), b.ll]; }
+
+/* ---------- daylight ---------- */
+// Sunrise and sunset at a spot, good to a minute or two. Hills and trees make a river dark sooner.
+function sun(ll, day = Date.now()) {
+  const d2 = new Date(day); d2.setHours(12, 0, 0, 0); const k = Math.PI / 180, lw = -ll[1] * k, ph = ll[0] * k, ds = .0009 + lw / (2 * Math.PI) + Math.round(d2 / 864e5 + 2440587.5 - 2451545 - .0009 - lw / (2 * Math.PI));
+  const M = k * (357.5291 + .98560028 * ds), L_ = M + k * (1.9148 * Math.sin(M) + .02 * Math.sin(2 * M) + .0003 * Math.sin(3 * M) + 102.9372) + Math.PI, dec = Math.asin(Math.sin(L_) * Math.sin(k * 23.4397));
+  const noon = 2451545 + ds + .0053 * Math.sin(M) - .0069 * Math.sin(2 * L_), w = Math.acos((Math.sin(-.833 * k) - Math.sin(ph) * Math.sin(dec)) / (Math.cos(ph) * Math.cos(dec))) / (2 * Math.PI), ms = j => (j - 2440587.5) * 864e5;
+  return {rise: ms(noon - w), set: ms(noon + w)};
+}
+const central = t => new Date(t).toLocaleTimeString("en-US", {hour: "numeric", minute: "2-digit", timeZone: "America/Chicago"}); // every river here is on Central time
+function daylight(a, hrs, low) {
+  const s = sun(a.ll), by = Math.floor((s.set - (hrs + 2) * 36e5) / 3e5) * 3e5, slow = low ? " The water is low, so dragging may add time." : "";
+  if (by < s.rise) return `<div class="warn"><b>Too long for one day right now.</b> At this pace you'd finish in the dark. Sunset is ${central(s.set)}. Pick a closer take-out or plan to camp.${slow}</div>`;
+  return `<div class="note"><b>Launch by ${central(by)}</b> to be off the water an hour before dark, with an hour for stops. Sunset today is ${central(s.set)}.${slow}</div>`;
+}
 
 /* ---------- plans ---------- */
 const canUse = p => p.type !== "hazard" && p.type !== "landmark";
@@ -305,6 +344,7 @@ function pPlan(r, E) {
   E.innerHTML = `<label for="pin">Put in at</label><select id="pin" data-pick="0">${opt(a)}</select><label for="pout">Take out at</label><select id="pout" data-pick="1">${opt(b)}</select>
   <label for="pace">Your pace</label><select id="pace"><option value="1.5">Lazy, 1.5 mph</option><option value="2">Average, 2 mph</option><option value="2.5">Paddling, 2.5 mph</option></select>
   ${ok ? `<div class="facts"><div><b>${mi}</b><span>river miles</span></div><div><b>${dur(mi / pace)}</b><span>on the water, plus stops</span></div><div><b>${bk ? bk.mi : "–"}</b><span>${bk ? "mile bike shuttle" : "no bike route yet"}</span></div></div>
+  ${daylight(a, mi / pace, t.cls === "low")}
   ${t.cls === "high" ? `<div class="warn"><b>${t.text}.</b> The ${esc(DATA.gauges[gid].short)} gauge is above the safe range.</div>` : ""}
   ${hz.length ? `<div class="warn"><b>${hz.length === 1 ? "1 spot" : hz.length + " spots"} to watch on this float</b><ul>${hz.map(p => `<li>Mile ${p.mi}: ${esc(p.name)}. ${esc(p.note)}</li>`).join("")}</ul></div>` : ""}
   <button class="btn sand" data-act="ready">Use this float on the water</button>
@@ -373,13 +413,16 @@ function pPoints(r, E) {
   E.innerHTML = `<ol class="pts">${r.pts.map(p => `<li class="${p.type}${p === a || p === b ? " sel" : ""}"><span class="mi">${p.mi}</span><h3>${esc(p.name)}</h3><div class="small mute">${{public: "Public access", private: "Private, ask or pay first", road: "Bridge or road access", hazard: "Hazard", landmark: "Landmark"}[p.type]}${p.note ? ". " + esc(p.note) : ""}</div>${canUse(p) ? `<div class="pb"><button data-set="0" data-i="${p.i}">Put in</button><button data-set="1" data-i="${p.i}">Take out</button><a target="_blank" rel="noopener" href="${gmap(p)}">Directions</a></div>` : ""}</li>`).join("")}</ol>
   <p class="small mute">Sources: ${r.src.map(([t, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)}</a>`).join(", ")}</p>`;
 }
+async function getWx(r, ll) {
+  const p = await getJSON(`https://api.weather.gov/points/${ll[0].toFixed(4)},${ll[1].toFixed(4)}`), f = await getJSON(p.properties.forecast);
+  const w = {at: Date.now(), p: f.properties.periods.slice(0, 10).map(x => ({n: x.name, t: x.temperature, s: x.shortForecast, w: x.windSpeed, r: x.probabilityOfPrecipitation?.value}))}; store.set("wx." + r.id, w); return w;
+}
 async function pWeather(r, E) {
   const key = "wx." + r.id, ll = planOf(r).a.ll;
   const draw = (w, live) => { if (part !== "weather" || route !== r.id) return; const storm = w.p.slice(0, 4).find(x => /thunder|flood/i.test(x.s));
     E.innerHTML = `<p class="small mute">National Weather Service forecast near ${esc(planOf(r).a.name)}, ${live ? "updated just now" : "saved " + ago((Date.now() - w.at) / 36e5)}.</p>${storm ? `<div class="warn"><b>${esc(storm.n)}: ${esc(storm.s)}.</b> Ozark creeks can rise fast after rain, even rain upstream.</div>` : ""}${w.p.map(x => `<div class="wx"><b>${esc(x.n)}</b><b class="t">${esc(x.t)}°</b><span class="small mute">${esc(x.s)}. Wind ${esc(x.w)}</span><span class="small mute">${x.r ? esc(x.r) + "% rain" : ""}</span></div>`).join("")}`; };
   const old = store.get(key, null); if (old) draw(old, false); else E.innerHTML = `<p class="mute">Getting the forecast…</p>`;
-  try { const p = await getJSON(`https://api.weather.gov/points/${ll[0].toFixed(4)},${ll[1].toFixed(4)}`), f = await getJSON(p.properties.forecast);
-    const w = {at: Date.now(), p: f.properties.periods.slice(0, 10).map(x => ({n: x.name, t: x.temperature, s: x.shortForecast, w: x.windSpeed, r: x.probabilityOfPrecipitation?.value}))}; store.set(key, w); draw(w, true);
+  try { draw(await getWx(r, ll), true);
   } catch { if (!old && part === "weather" && route === r.id) E.innerHTML = `<div class="note">The forecast didn't load. It needs an internet connection. Try again when you have signal.</div><a class="btn alt" target="_blank" rel="noopener" href="https://forecast.weather.gov/MapClick.php?lat=${ll[0]}&lon=${ll[1]}">Open weather.gov</a>`; }
 }
 function pWeeks(r, E) {
@@ -446,7 +489,8 @@ function paintHud() {
   const n = s.haz && s.haz.mi - s.mi < 1.5 ? s.haz : s.next, hz = n && risky(n), d = n ? Math.max(0, n.mi - s.mi) : 0;
   N.innerHTML = s.left <= -.15 ? `<div class="next haz"><b>You may have passed your take-out</b>${esc(s.b.name)} was about ${(-s.left).toFixed(1)} miles back.</div>` : n ? `<div class="next${hz ? " haz" : ""}"><b>${d < .1 ? "Right about here" : `In ${d.toFixed(1)} miles`}: ${esc(n.name)}</b>${esc(n === s.b && !hz ? "Your take-out" : n.note)}</div>` : "";
   if (hz && d < .75 && !alerted[n.i]) { alerted[n.i] = 1; navigator.vibrate?.([300, 150, 300, 150, 300]); }
-  H.innerHTML = `<div class="big">${Math.max(0, s.left).toFixed(1)} <small>miles to take-out</small></div><div class="facts"><div><b>${s.left > 0 ? clock(Date.now() + s.left / s.sp * 36e5) : "Now"}</b><span>arrive at ${s.sp.toFixed(1)} mph${s.own ? ", your pace" : ""}</span></div><div><b>${s.mi.toFixed(1)}</b><span>river mile, about</span></div><div><b>${dur(el)}</b><span>${trip.dist.toFixed(1)} mi tracked</span></div></div>${weak}`;
+  const set = sun(s.b.ll).set, eta = Date.now() + Math.max(0, s.left) / s.sp * 36e5, dark = s.left > .1 && eta > set - 36e5 && Date.now() < set + 6 * 36e5 ? `<p><b>${eta > set ? "You'll reach the take-out after dark." : "You'll reach the take-out close to dark."}</b> Sunset is ${central(set)}. Keep stops short.</p>` : "";
+  H.innerHTML = `<div class="big">${Math.max(0, s.left).toFixed(1)} <small>miles to take-out</small></div><div class="facts"><div><b>${s.left > 0 ? clock(Date.now() + s.left / s.sp * 36e5) : "Now"}</b><span>arrive at ${s.sp.toFixed(1)} mph${s.own ? ", your pace" : ""}</span></div><div><b>${s.mi.toFixed(1)}</b><span>river mile, about</span></div><div><b>${dur(el)}</b><span>${trip.dist.toFixed(1)} mi tracked</span></div></div>${dark}${weak}`;
 }
 setInterval(() => { if (route === "float") paintHud(); }, 30000);
 
@@ -456,7 +500,7 @@ function vTrips() {
   const tot = log.reduce((s, x) => s + x.dist, 0);
   V.innerHTML = `<div class="top"><h1>My trips</h1></div><div class="pad">${log.length ? `<div class="facts"><div><b>${log.length}</b><span>${log.length === 1 ? "float" : "floats"}</span></div><div><b>${tot.toFixed(1)}</b><span>miles tracked</span></div><div><b>${new Set(log.map(x => x.r)).size}</b><span>of ${DATA.rivers.length} rivers</span></div></div>` : ""}
   <h2>Saved plans</h2>${saved.map((x, i) => { const r = R[x.r]; return `<div class="tl"><h3>${esc(r.name)}</h3><div class="st ${rating(gaugeFor(r, r.pts[x.a].mi)).cls}">${rating(gaugeFor(r, r.pts[x.a].mi)).text}</div><p>${esc(r.pts[x.a].name)} to ${esc(r.pts[x.b].name)}, ${(r.pts[x.b].mi - r.pts[x.a].mi).toFixed(1)} mi</p><div class="pb"><button data-open="${i}">Open</button><button data-del="saved" data-i="${i}">Remove</button></div></div>`; }).join("") || `<p class="mute">Nothing saved yet. Plan a float and tap Save trip.</p>`}
-  ${CAN_SAVE ? `<h2>Offline maps</h2>${Object.entries(mapsKept).filter(([id]) => R[id]).map(([id, k]) => `<div class="tl"><h3>${esc(R[id].name)}</h3><p>${mapDone(id) ? "Saved" : `${Math.floor(k.n / k.of * 100)}% saved`}, ${mb(k.kb)}</p><div class="pb"><a href="#${id}">Open</a><button data-act="dropmap" data-r="${id}">Remove</button></div></div>`).join("") || `<p class="mute">None yet. Open a river and tap Save offline map.</p>`}` : ""}
+  ${CAN_SAVE ? `<h2>Offline maps</h2>${Object.entries(mapsKept).filter(([id]) => R[id]).map(([id, k]) => `<div class="tl"><h3>${esc(R[id].name)}</h3><p>${mapDone(id) ? "Saved" : `${Math.floor(k.n / k.of * 100)}% saved`}, ${mb(k.kb)}</p><div class="pb"><a href="#${id}">Open</a><button data-act="dropmap" data-r="${id}">Remove</button></div></div>`).join("") || `<p class="mute">None yet. Open a river and tap Get me ready.</p>`}` : ""}
   <h2>Float log</h2>${log.map((x, i) => `<div class="tl"><h3>${esc(R[x.r].name)}</h3><p>${new Date(x.start).toLocaleDateString([], {weekday: "short", month: "short", day: "numeric", year: "numeric"})}, ${x.dist.toFixed(1)} mi in ${dur((x.end - x.start) / 36e5)}</p><label for="n${i}" class="small">Notes</label><input type="text" id="n${i}" data-note="${i}" value="${esc(x.note)}" placeholder="Fish caught, trees down, who came"><div class="pb"><button data-del="log" data-i="${i}">Delete</button></div></div>`).join("") || `<p class="mute">Your finished floats show up here.</p>`}
   <p class="small mute">Trips are kept only on this phone. Deleting the app deletes them.</p></div>`;
 }
@@ -502,7 +546,7 @@ V.addEventListener("click", async e => { const b = e.target.closest("button"); i
   const A = {
     bike: () => { part = "bike"; bikeSel = 0; render(true); document.querySelector(".jump").scrollIntoView(); },
     ride: () => { if (bikeWatch != null) { stopRide(); b.textContent = "Follow my ride"; return; } if (!navigator.geolocation) return noGPS(); b.textContent = "Stop following"; bikeWatch = navigator.geolocation.watchPosition(onRide, () => { noGPS(); stopRide(); b.textContent = "Follow my ride"; }, {enableHighAccuracy: true, maximumAge: 4000, timeout: 30000}); },
-    savemap: () => saveMap(R[d.r]),
+    pack: () => pack(R[d.r]),
     stopmap: () => job?.ac.abort(),
     dropmap: () => { if (b.textContent !== "Tap again to confirm") { b.textContent = "Tap again to confirm"; return; } dropMap(d.r); },
     refresh: () => loadLevels(true),
@@ -528,7 +572,7 @@ loadLevels(); setInterval(() => { if (document.visibilityState === "visible") lo
 // Get new versions by itself: check on open and whenever the app comes back to the front, then reload once.
 if ("serviceWorker" in navigator && !PREVIEW && (location.protocol === "https:" || location.hostname === "localhost")) {
   const had = !!navigator.serviceWorker.controller; let done = false, waiting = false;
-  const swap = () => { if (done) return; if (trip || job) { waiting = true; return; } done = true; location.reload(); }; // never during a float or a map save
+  const swap = () => { if (done) return; if (trip || job || packing) { waiting = true; return; } done = true; location.reload(); }; // never during a float or a map save
   navigator.serviceWorker.addEventListener("controllerchange", () => { if (had) swap(); });
   navigator.serviceWorker.register("sw.js", {updateViaCache: "none"}).then(r => { const chk = () => { if (document.visibilityState === "visible") { r.update().catch(() => {}); if (waiting) swap(); } }; chk(); document.addEventListener("visibilitychange", chk); }).catch(() => {});
 }

@@ -12,12 +12,12 @@ def tile(r):
   r.fulfill(body=SVG%r.request.url.split('/tile/')[1],headers={'access-control-allow-origin':'*','content-type':'image/svg+xml'})
 with sync_playwright() as p:
   c=p.chromium.launch().new_context(viewport={'width':390,'height':800});c.route(re.compile('usgs.gov|weather.gov|openstreetmap|brouter'),lambda r:r.abort());c.route(re.compile('basemap.nationalmap'),tile)
-  g=c.new_page();err=[];g.on('pageerror',lambda e:err.append(str(e)));box=lambda:g.inner_text('.keep').split('\n')[0]
+  g=c.new_page();err=[];g.on('pageerror',lambda e:err.append(str(e)));box=lambda:g.inner_text('[data-row=map]')
   shown=lambda:g.evaluate("[...document.querySelectorAll('.leaflet-tile-pane div.leaflet-tile img')].filter(i=>i.naturalWidth).length")
-  g.goto(U+'#elk');g.evaluate('navigator.serviceWorker.ready.then(()=>1)');g.wait_for_selector('.keep');print('before:',g.inner_text('.keep p'))
+  g.goto(U+'#elk');g.evaluate('navigator.serviceWorker.ready.then(()=>1)');g.wait_for_selector('.keep');print('before:',g.inner_text('.keep'))
   assert g.evaluate("DATA.rivers.length")==48
-  fail[0]=60;g.click('[data-act=savemap]');g.wait_for_selector('.keep .low',timeout=30000);print('signal drops:',box(),'|',g.inner_text('#toast'));g.locator('.keep').screenshot(path=ROOT+'/test/m1.png')
-  fail[0]=None;a=n[0];g.click('[data-act=savemap]');g.wait_for_selector('.keep .good',timeout=30000);print('resumed:',box(),'fetched',n[0]-a);assert n[0]-a<200
+  fail[0]=60;g.click('[data-act=pack]');g.wait_for_selector('[data-act=pack]',timeout=30000);g.wait_for_timeout(200);assert 'only' in box();print('signal drops:',box(),'|',g.inner_text('#toast'));g.locator('.keep').screenshot(path=ROOT+'/test/m1.png')
+  fail[0]=None;a=n[0];g.click('[data-act=pack]');g.wait_for_selector('[data-row=map].good',timeout=30000);print('resumed:',box(),'fetched',n[0]-a);assert n[0]-a<200
   k=g.evaluate("JSON.parse(localStorage['ofg.maps']).elk");print(k);assert k['n']==k['of']==g.evaluate("caches.open('ofgmap-elk').then(c=>c.keys()).then(k=>k.length)")
   # an app update must not wipe saved maps
   g.evaluate("caches.open('ofg-old').then(()=>navigator.serviceWorker.getRegistration()).then(r=>r.unregister())");g.reload();g.evaluate('navigator.serviceWorker.ready.then(()=>1)');g.wait_for_timeout(500);print('caches after update:',g.evaluate('caches.keys()'));assert 'ofgmap-elk' in g.evaluate('caches.keys()') and 'ofg-old' not in g.evaluate('caches.keys()')
