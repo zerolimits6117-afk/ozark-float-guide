@@ -7,7 +7,7 @@ s=http.server.ThreadingHTTPServer(('localhost',8099),H);threading.Thread(target=
 U='http://localhost:8099/'
 now=datetime.datetime.now(datetime.timezone.utc).isoformat()
 def usgs(r):
-  q=urllib.parse.unquote_plus(r.request.url);ids=re.findall(r"USGS-(\d+)'",q);assert len(ids)==46,q
+  q=urllib.parse.unquote_plus(r.request.url);ids=re.findall(r"USGS-(\d+)'",q);assert len(ids)==54,q
   fs=[{"properties":{"monitoring_location_id":"USGS-"+i,"parameter_code":c,"time":now,"value":v}} for n,i in enumerate(ids) for c,v in (("00060",str(90*(n%7+1)+ (9000 if n==3 else 0))),("00065","3.2"))]
   r.fulfill(json={"features":fs},headers={"access-control-allow-origin":"*"})
 def wx(r):
