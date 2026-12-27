@@ -14,6 +14,14 @@ def wx(r):
   h={"access-control-allow-origin":"*"}
   if '/points/' in r.request.url: r.fulfill(json={"properties":{"forecast":"https://api.weather.gov/f"}},headers=h)
   else: r.fulfill(json={"properties":{"periods":[{"name":"Tonight","temperature":40,"shortForecast":"Thunderstorms","windSpeed":"5 mph","probabilityOfPrecipitation":{"value":60}}]*8}},headers=h)
+import math
+def bike(r):
+  q=urllib.parse.unquote(r.request.url);A,B=[[float(z) for z in y.split(',')] for y in re.search(r'lonlats=([^&]+)',q).group(1).split('|')];k={'trekking':1,'safety':2,'shortest':.3}[re.search('profile=(\\w+)',q).group(1)]
+  if 'alternativeidx=1' in q: return r.abort()
+  C=[[A[0]+(B[0]-A[0])*i/80+.01*k*math.sin(i/8),A[1]+(B[1]-A[1])*i/80+.006*k*math.sin(i/11),250+60/k*math.sin(i/9)+i/4] for i in range(81)]
+  hdr=['Longitude','Latitude','Elevation','Distance','CostPerKm','ElevCost','TurnCost','NodeCost','InitialCost','WayTags','NodeTags','Time','Energy']
+  ms=[hdr]+[['0','0','250','400','0','0','0','0','0',w,'','0','0'] for w in ['highway=primary','reversedirection=yes highway=unclassified surface=gravel','highway=tertiary surface=asphalt','highway=unclassified']*6]
+  r.fulfill(json={'features':[{'geometry':{'coordinates':C},'properties':{'messages':ms}}]},headers={'access-control-allow-origin':'*'})
 with sync_playwright() as p:
   b=p.chromium.launch()
   pg=b.new_page(viewport={'width':512,'height':512})
@@ -21,7 +29,7 @@ with sync_playwright() as p:
   for n in(180,192,512):
     pg.set_viewport_size({'width':n,'height':n});pg.set_content(f'<body style="margin:0">{svg}');pg.screenshot(path=ROOT+f'/www/icons/icon-{n}.png')
   c=b.new_context(viewport={'width':390,'height':800},device_scale_factor=1,permissions=['geolocation'],geolocation={'latitude':36.568,'longitude':-94.425,'accuracy':8})
-  c.route(re.compile('api.waterdata'),usgs);c.route(re.compile('api.weather'),wx);c.route(re.compile('tile.openstreetmap'),lambda r:r.abort())
+  c.route(re.compile('api.waterdata'),usgs);c.route(re.compile('api.weather'),wx);c.route(re.compile('brouter.de'),bike);c.route(re.compile('tile.openstreetmap'),lambda r:r.abort())
   g=c.new_page();err=[];g.on('pageerror',lambda e:err.append(str(e)));g.on('console',lambda m:m.type=='error' and 'ERR_FAILED' not in m.text and err.append(m.text))
   S=lambda n:g.screenshot(path=ROOT+f'/test/{n}.png')
   def wide(n):
@@ -31,10 +39,11 @@ with sync_playwright() as p:
   bad=g.evaluate('''()=>DATA.rivers.map(r=>r.id+": "+r.anchors.length+"/"+r.pts.length+" "+(r.cum.at(-1)).toFixed(0)+"mi line vs "+(r.pts.at(-1).mi-r.pts[0].mi).toFixed(0)+" dropped "+r.pts.filter(p=>!r.anchors.some(a=>a.i===p.i)).map(p=>p.mi))''');print('\n'.join(bad))
   for r in g.evaluate('DATA.rivers.map(r=>r.id)'):
     g.goto(U+'#'+r);g.wait_for_selector('#part')
-    for t in('plan','points','weather','weeks','fish'):
-      g.click(f'[data-part={t}]');g.wait_for_timeout(60);wide(r+t)
+    for t in('plan','bike','points','weather','weeks','fish'):
+      g.click(f'[data-part={t}]');g.wait_for_timeout(250 if t=='bike' else 60);wide(r+t)
       if r=='elk':S('2'+t);
-  g.goto(U+'#elk');g.click('[data-part=plan]');g.click('[data-act=save]');g.evaluate('scrollTo(0,620)');g.wait_for_timeout(200);S('3plan2')
+  g.goto(U+'#elk');g.wait_for_timeout(200);S('bk0');g.click('[data-act=bike]');g.wait_for_selector('.opts');g.wait_for_timeout(300);S('bk1');print(g.inner_text('.opts'));g.evaluate('scrollBy(0,560)');g.click('[data-act=ride]');g.wait_for_timeout(300);print('ride:',g.inner_text('#rideinfo'));S('bk2')
+  g.click('[data-part=plan]');g.click('[data-act=save]');g.evaluate('scrollTo(0,620)');g.wait_for_timeout(200);S('3plan2')
   g.click('[data-act=ready]');g.wait_for_timeout(200);S('4ready');g.click('[data-act=start]');g.wait_for_timeout(800);S('5float')
   c.set_geolocation({'latitude':36.5846,'longitude':-94.4518,'accuracy':8});g.wait_for_timeout(700);S('6haz');print(g.inner_text('#next'),'|',g.inner_text('#hud'))
   g.reload();g.wait_for_timeout(600);print('resumed:',g.inner_text('#hud')[:60])
