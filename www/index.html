@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ozark Float Guide</title>
+<meta name="claude:search" content="A phone app for floating 13 Ozark rivers near Eagle Rock, Missouri. Check water levels, plan a put-in and take-out, follow your float by GPS with hazards ahead, save trips, and see the best weeks and fishing. Deep teal with sand highlights and a bottom tab bar.">
+<meta name="description" content="Water levels, float plans and on-river GPS for 13 Ozark rivers.">
+<meta name="theme-color" content="#0a3440">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Float Guide">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="lib/leaflet.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<main id="view" tabindex="-1"></main>
+<div id="toast" role="status" aria-live="polite"></div>
+<nav id="tabs" aria-label="Main">
+<a href="#rivers"><svg viewBox="0 0 24 24"><path d="M2 7c3-3 5-3 8 0s5 3 8 0 3-2 4-2M2 13c3-3 5-3 8 0s5 3 8 0 3-2 4-2M2 19c3-3 5-3 8 0s5 3 8 0 3-2 4-2"/></svg>Rivers</a>
+<a href="#map"><svg viewBox="0 0 24 24"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14"/></svg>Map</a>
+<a href="#float"><svg viewBox="0 0 24 24"><path d="M12 2l7 19-7-4-7 4z"/></svg>Float</a>
+<a href="#trips"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg>My trips</a>
+<a href="#safety"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6zM12 8v5M12 16v.5"/></svg>Safety</a>
+</nav>
+<script src="lib/leaflet.js"></script>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

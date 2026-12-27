@@ -1,0 +1,320 @@
+"use strict";
+{
+const V = document.getElementById("view");
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = n => n >= 100 ? Math.round(n).toLocaleString() : (+n).toFixed(n < 10 ? 1 : 0);
+const store = {get(k, d) { try { return JSON.parse(localStorage.getItem("ofg." + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem("ofg." + k, JSON.stringify(v)); return true; } catch { return false; } }};
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const dur = h => { const m = Math.max(0, Math.round(h * 60)); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`; };
+const clock = d => new Date(d).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
+let toastT; const toast = s => { const t = document.getElementById("toast"); t.textContent = s; t.className = "on"; clearTimeout(toastT); toastT = setTimeout(() => t.className = "", 3500); };
+
+/* ---------- geometry ---------- */
+const decode = s => { let i = 0, la = 0, lo = 0; const o = []; while (i < s.length) { for (let k = 0; k < 2; k++) { let sh = 0, r = 0, b; do { b = s.charCodeAt(i++) - 63; r |= (b & 31) << sh; sh += 5; } while (b >= 32); const d = r & 1 ? ~(r >> 1) : r >> 1; if (k) lo += d; else la += d; } o.push([la / 1e5, lo / 1e5]); } return o; };
+const hav = (a, b) => { const r = Math.PI / 180, x = Math.sin((b[0] - a[0]) * r / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin((b[1] - a[1]) * r / 2) ** 2; return 7917.6 * Math.asin(Math.sqrt(x)); };
+// closest spot on a line: {d: miles off the line, at: miles along it, i: segment}
+function snap(R, ll) {
+  const kx = 69.17 * Math.cos(ll[0] * Math.PI / 180), ky = 69.0; let best = {d: 1e9, at: 0, i: 0};
+  for (let i = 0; i < R.line.length - 1; i++) {
+    const ax = (R.line[i][1] - ll[1]) * kx, ay = (R.line[i][0] - ll[0]) * ky, bx = (R.line[i + 1][1] - ll[1]) * kx, by = (R.line[i + 1][0] - ll[0]) * ky;
+    const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy, t = L2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L2)) : 0;
+    const d = Math.hypot(ax + t * dx, ay + t * dy);
+    if (d < best.d) best = {d, at: R.cum[i] + t * (R.cum[i + 1] - R.cum[i]), i};
+  }
+  return best;
+}
+const R = {};
+for (const r of DATA.rivers) {
+  r.line = decode(r.l);
+  r.pts = r.pts.map((p, i) => ({mi: p[0], name: p[1], type: p[2], note: p[3], ll: r.p[i], i}));
+  const cum = () => { r.cum = [0]; for (let i = 1; i < r.line.length; i++) r.cum.push(r.cum[i - 1] + hav(r.line[i - 1], r.line[i])); };
+  cum();
+  if (snap(r, r.pts[0].ll).at > snap(r, r.pts.at(-1).ll).at) { r.line.reverse(); cum(); }
+  // anchors tie distance along the drawn line to published river miles; keep the longest run that agrees on order
+  const an = r.pts.map(p => ({at: snap(r, p.ll).at, mi: p.mi, i: p.i})), n = an.length, len = Array(n).fill(1), prev = Array(n).fill(-1);
+  for (let i = 0; i < n; i++) for (let j = 0; j < i; j++) if (an[j].at < an[i].at - .01 && an[j].mi < an[i].mi && len[j] + 1 > len[i]) { len[i] = len[j] + 1; prev[i] = j; }
+  let k = len.indexOf(Math.max(...len)); r.anchors = []; while (k >= 0) { r.anchors.unshift(an[k]); k = prev[k]; }
+  R[r.id] = r;
+}
+function mileAt(r, at) { const a = r.anchors; let i = 0; while (i < a.length - 2 && at > a[i + 1].at) i++; const p = a[i], q = a[i + 1]; return p.mi + (at - p.at) / (q.at - p.at) * (q.mi - p.mi); }
+function locate(r, ll) { const s = snap(r, ll); return {off: s.d, mi: mileAt(r, s.at)}; }
+
+/* ---------- water levels ---------- */
+let LV = store.get("levels", null), netState = "idle";
+if (!LV) LV = {got: null, g: DATA.snap};
+const reading = gid => LV.g[gid] || DATA.snap[gid] || null;
+const ageH = v => v && v.time ? (Date.now() - new Date(v.time)) / 36e5 : 1e9;
+const ago = h => h < 1 ? Math.max(1, Math.round(h * 60)) + " min ago" : h < 36 ? Math.round(h) + " hr ago" : Math.round(h / 24) + " days ago";
+const gaugeFor = (r, mi) => (r.gauges.find(g => mi >= g[1] && mi < g[2]) || r.gauges[0])[0];
+const STALE = 12;
+function rating(gid) {
+  const g = DATA.gauges[gid], v = reading(gid);
+  if (!v || v.cfs == null) return {cls: "na", text: "No reading"};
+  if (ageH(v) > STALE) return {cls: "na", text: "Old reading, check first"};
+  if (g.floodFt && v.ft != null && v.ft >= g.floodFt) return {cls: "high", text: "Flood stage, stay off"};
+  if (v.cfs > g.hi) return {cls: "high", text: "Too high, stay off"};
+  if (v.cfs < g.lo) return {cls: "low", text: "Low, expect dragging"};
+  return {cls: "good", text: "Floatable level"};
+}
+const FIELD = {"00060": "cfs", "00065": "ft", "00010": "tc"};
+function put(o, id, code, val, time) {
+  const k = FIELD[code], n = parseFloat(val); if (!k || !isFinite(n) || n < -900 || !time) return;
+  const e = o[id] ??= {_t: {}}; if (e._t[k] && new Date(e._t[k]) >= new Date(time)) return;
+  e[k] = n; e._t[k] = time; if (k === "cfs" || !e._t.cfs) e.time = time;
+}
+async function getJSON(u, ms = 15000) { const c = new AbortController(), t = setTimeout(() => c.abort(), ms); try { const r = await fetch(u, {signal: c.signal, cache: "no-store"}); if (!r.ok) throw Error(r.status); return await r.json(); } finally { clearTimeout(t); } }
+// Current USGS Water Data API
+async function fromNew(ids) {
+  const list = a => a.map(x => `'${x}'`).join(",");
+  const q = new URLSearchParams({f: "json", limit: "500", skipGeometry: "true", properties: "monitoring_location_id,parameter_code,time,value", "filter-lang": "cql-text", filter: `monitoring_location_id IN (${list(ids.map(i => "USGS-" + i))}) AND parameter_code IN (${list(Object.keys(FIELD))})`});
+  const j = await getJSON("https://api.waterdata.usgs.gov/ogcapi/v1/collections/latest-continuous/items?" + q), o = {};
+  for (const {properties: p} of j.features) put(o, p.monitoring_location_id.replace("USGS-", ""), p.parameter_code, p.value, p.time);
+  return o;
+}
+// Older USGS service, shut off for good on Feb 22, 2027. Backup only.
+async function fromOld(ids) {
+  const j = await getJSON(`https://waterservices.usgs.gov/nwis/iv/?format=json&sites=${ids.join(",")}&parameterCd=${Object.keys(FIELD).join(",")}`), o = {};
+  for (const s of j.value.timeSeries) for (const v of s.values) { const l = v.value.at(-1); if (l) put(o, s.sourceInfo.siteCode[0].value, s.variable.variableCode[0].value, l.value, l.dateTime); }
+  return o;
+}
+async function loadLevels(say) {
+  if (netState === "busy") return; netState = "busy"; paintFresh();
+  const ids = Object.keys(DATA.gauges); let o = null;
+  for (const f of [fromNew, fromOld]) { try { const x = await f(ids); if (Object.values(x).some(v => v.cfs != null)) { o = x; break; } } catch (e) { console.warn("levels:", f.name, String(e)); } }
+  if (o) { for (const k in o) delete o[k]._t; LV = {got: Date.now(), g: {...LV.g, ...o}}; store.set("levels", LV); netState = "ok"; if (say) toast("Water levels updated"); if (!/^(float|trips|safety|map)$/.test(route)) render(true); }
+  else { netState = "fail"; if (say) toast(navigator.onLine ? "USGS didn't answer. Showing the last saved levels." : "You're offline. Showing the last saved levels."); }
+  paintFresh();
+}
+function freshText() {
+  if (netState === "busy") return "Checking USGS gauges…";
+  const h = Math.min(...Object.keys(DATA.gauges).map(g => ageH(reading(g))));
+  return (netState === "fail" ? "No connection to USGS. " : "") + `Newest reading ${ago(h)}`;
+}
+const PREVIEW = self !== top;
+const fresh = () => PREVIEW ? `<div class="fresh"><span>Preview. Live levels, GPS and street maps turn on when the app is installed on your phone.</span></div>` : `<div class="fresh"><span id="fresh">${freshText()}</span><button data-act="refresh">Refresh</button></div>`;
+function paintFresh() { const e = document.getElementById("fresh"); if (e) e.textContent = freshText(); }
+
+/* ---------- history ---------- */
+const now = new Date(), W = Math.min(51, Math.floor((new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12) - new Date(now.getFullYear(), 0, 1)) / 6048e5));
+const odds = (gid, w) => { const c = DATA.hist[gid]?.p[w]; return !c || c === "-" ? null : c === "a" ? 100 : +c * 10; };
+const monthOdds = (gid, m) => { const a = []; for (let w = 0; w < 52; w++) if (new Date(now.getFullYear(), 0, 4 + w * 7).getMonth() === m && odds(gid, w) != null) a.push(odds(gid, w)); return a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : null; };
+
+/* ---------- maps ---------- */
+let maps = [];
+const COL = {public: "#1f7f53", private: "#a8854a", road: "#a8854a", hazard: "#c8412b", landmark: "#2b8cbe"};
+function mkMap(id) {
+  const m = L.map(id, {zoomControl: false}); L.control.zoom({position: "topright"}).addTo(m); m.attributionControl.setPrefix(false);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom: 18, attribution: "© OpenStreetMap contributors"}).addTo(m);
+  maps.push(m); return m;
+}
+const line = (m, pts, o) => L.polyline(pts, o).addTo(m);
+function dots(m, r, a, b) {
+  for (const p of r.pts) { const s = p === a || p === b;
+    L.circleMarker(p.ll, {radius: s ? 11 : p.type === "landmark" ? 5 : 8, color: "#fff", weight: 2, fillColor: s ? "#f4b942" : COL[p.type], fillOpacity: 1}).addTo(m)
+     .bindPopup(`<b>${esc(p.name)}</b><br>Mile ${r.approx ? "about " : ""}${p.mi}${p.type === "hazard" ? " · hazard" : p.type === "private" ? " · private, ask first" : ""}${p.note ? "<br>" + esc(p.note) : ""}`); }
+}
+function floatLine(r, a, b) { let i = snap(r, a.ll).i, j = snap(r, b.ll).i; if (j < i) [i, j] = [j, i]; return [a.ll, ...r.line.slice(i + 1, j + 1), b.ll]; }
+
+/* ---------- plans ---------- */
+const canUse = p => p.type !== "hazard" && p.type !== "landmark";
+let plans = store.get("plans", {}), pace = store.get("pace", 2);
+const planOf = r => { const s = plans[r.id] || r.defs; let a = r.pts[s[0]], b = r.pts[s[1]]; if (!a || !b || !canUse(a) || !canUse(b)) { a = r.pts[r.defs[0]]; b = r.pts[r.defs[1]]; } return {a, b, ok: b.mi > a.mi, mi: +(b.mi - a.mi).toFixed(1)}; };
+const RISK = /danger|portage|low-water|slab|\bdam\b|ledge|scout|walk boats/i;
+const risky = p => p.type === "hazard" || RISK.test(p.name + " " + p.note);
+const gmap = p => `https://www.google.com/maps/dir/?api=1&destination=${p.ll[0]},${p.ll[1]}`;
+function bikeFor(r, a, b) {
+  const B = DATA.bike[r.id] || {}, x = B[a.i + "-" + b.i]; if (x) return {mi: x[0], line: decode(x[1])};
+  const s = r.pts.filter(canUse).map(p => p.i); let mi = 0, l = [];
+  for (let k = s.indexOf(a.i); k < s.indexOf(b.i); k++) { const y = B[s[k] + "-" + s[k + 1]]; if (!y) return null; mi += y[0]; l = l.concat(decode(y[1])); }
+  return l.length ? {mi: +mi.toFixed(1), line: l, sum: true} : null;
+}
+
+/* ---------- views ---------- */
+let route = "rivers", filter = "all", part = "plan", here = null;
+const HERO = `<svg viewBox="0 0 420 118" aria-hidden="true"><path d="M0 60V24l34-9 30 7 24-15 40 11 22-6 26 14 18 1v33zM420 58V16l-28-9-32 12-26-6-30 17-20 2v26z" fill="#d8bd88"/><path d="M0 60V38l60 4 70-7 64 8v17zM420 58V34l-54 6-60-4-22 6v16z" fill="#a98a56"/><path d="M0 20l10-12 9 11 11-13 12 15 10-9 9 11 12-14 9 11 13-10 14 14 12-9 12 13 14-8 10 12-24-8-55-9-60 7zM420 13l-11-12-10 11-13-12-12 16-13-9-12 14-15-10-12 14-15-4-12 12 30-13 26 6 32-12z" fill="#2c7a5a"/><path d="M0 56h420v62H0z" fill="#1c7285"/><path d="M0 74c40-9 70 9 110 0s70 9 110 0 70 9 110 0 60 6 90 0v44H0z" fill="#155d6e"/><path d="M0 97c40-8 70 8 110 0s70 8 110 0 70 8 110 0 60 6 90 0v21H0z" fill="#f4f1e8" opacity=".09"/><path d="M168 80c14 13 76 13 92 0-20 5-72 5-92 0z" fill="#f4b942"/><circle cx="213" cy="58" r="6" fill="#f6d9b8"/><path d="M206 66h14l4 14h-22z" fill="#c8412b"/><path d="M186 88l54-26" stroke="#f6f1e2" stroke-width="3" stroke-linecap="round"/><path d="M181 91l9-7 2 4zM236 62l9-6 1 5z" fill="#f6f1e2" stroke="#f6f1e2" stroke-width="3" stroke-linejoin="round"/></svg>`;
+function vRivers() {
+  const ord = {good: 0, low: 1, na: 2, high: 3};
+  let L_ = DATA.rivers.map(r => { const gid = r.gauges[0][0]; return {r, gid, t: rating(gid), v: reading(gid), o: odds(gid, W), d: here ? Math.min(...r.pts.filter(canUse).map(p => hav(here, p.ll))) : null}; });
+  if (filter === "good") L_ = L_.filter(x => x.t.cls === "good"); else if (/^(MO|AR|OK)$/.test(filter)) L_ = L_.filter(x => x.r.state === filter);
+  L_.sort((a, b) => filter === "near" && here ? a.d - b.d : ord[a.t.cls] - ord[b.t.cls] || (b.o ?? 0) - (a.o ?? 0));
+  const F = [["all", "All 13"], ["good", "Floatable now"], ["near", "Near me"], ["MO", "Missouri"], ["AR", "Arkansas"], ["OK", "Oklahoma"]];
+  V.innerHTML = `<header class="hero"><h1>Ozark Float Guide</h1><p>13 rivers within about 100 miles of Eagle Rock, Missouri</p>${HERO}</header>${fresh()}
+  <div class="chips">${F.map(([k, t]) => `<button data-filter="${k}" aria-pressed="${filter === k}">${t}</button>`).join("")}</div>
+  ${L_.map(({r, t, v, o, d}) => `<a class="rv" href="#${r.id}"><div><h3>${esc(r.name)}</h3><div class="st ${t.cls}">${t.text}</div><div class="small mute">${d != null ? Math.round(d) + " mi away in a straight line" : esc(r.drive)}${o != null ? `. This week: floatable ${o}% of days in past years` : ""}</div></div><div class="n"><b>${v?.cfs != null ? fmt(v.cfs) : "–"}</b><span class="small mute">cfs</span></div></a>`).join("") || `<p class="pad mute">No rivers match right now. Water levels may be low, or the readings may be too old to judge. Tap Refresh, or choose All 13.</p>`}`;
+}
+function gaugeBox(gid) {
+  const g = DATA.gauges[gid], v = reading(gid), t = rating(gid), h = DATA.hist[gid]; if (!v) return "";
+  const c = v.cfs, x = c == null ? null : c < g.lo ? 25 * c / g.lo : c <= g.hi ? 25 + 50 * Math.log(c / g.lo) / Math.log(g.hi / g.lo) : Math.min(98, 75 + 12 * Math.log2(c / g.hi) + 3);
+  return `<div class="gauge"><div class="small mute">${esc(g.name)}</div><div class="big">${c != null ? fmt(c) : "–"} <small>cfs</small>${v.ft != null ? ` <small class="mute">${v.ft.toFixed(2)} ft</small>` : ""}</div>
+  <div class="st ${t.cls}" style="margin-top:8px">${t.text}</div>${x != null ? `<div class="scale"><i style="left:${Math.max(2, x)}%"></i></div><div class="scl"><span>Too low</span><span>${fmt(g.lo)} to ${fmt(g.hi)} cfs</span><span>Too high</span></div>` : ""}
+  <p class="small mute">Read ${ago(ageH(v))}${h ? `. Typical this week: ${fmt(h.m[W])} cfs` : ""}${v.tc != null ? `. Water ${Math.round(v.tc * 1.8 + 32)}°F` : ""}. Range source: ${esc(g.src)}. <a href="https://waterdata.usgs.gov/monitoring-location/USGS-${gid}/" target="_blank" rel="noopener">See it on USGS</a></p></div>`;
+}
+function vRiver(r) {
+  const T = [["plan", "Plan"], ["points", "Access"], ["weather", "Weather"], ["weeks", "Best months"], ["fish", "Fishing"]];
+  V.innerHTML = `<header class="rh"><a class="back" href="#rivers">‹ All rivers</a><h1>${esc(r.name)}</h1><p>${esc(r.blurb)}</p><p class="small">${esc(r.drive)}</p></header>
+  ${r.gauges.length > 1 ? gaugeBox(gaugeFor(r, planOf(r).a.mi)) : gaugeBox(r.gauges[0][0])}
+  <div class="pad small mute"><p>${esc(r.gnote)}${r.approx ? " Mile numbers on this river are estimates." : ""}</p></div>
+  <div class="jump" role="tablist">${T.map(([k, t]) => `<button role="tab" data-part="${k}" aria-selected="${part === k}">${t}</button>`).join("")}</div><div class="pad" id="part"></div>`;
+  ({plan: pPlan, points: pPoints, weather: pWeather, weeks: pWeeks, fish: pFish})[part](r, document.getElementById("part"));
+}
+function pPlan(r, E) {
+  const {a, b, ok, mi} = planOf(r), opt = s => r.pts.filter(canUse).map(p => `<option value="${p.i}"${p === s ? " selected" : ""}>${p.mi} · ${esc(p.name)}</option>`).join("");
+  const gid = gaugeFor(r, a.mi), t = rating(gid), hz = ok ? r.pts.filter(p => p.mi >= a.mi && p.mi <= b.mi && risky(p)) : [], bk = ok ? bikeFor(r, a, b) : null;
+  E.innerHTML = `<label for="pin">Put in at</label><select id="pin" data-pick="0">${opt(a)}</select><label for="pout">Take out at</label><select id="pout" data-pick="1">${opt(b)}</select>
+  <label for="pace">Your pace</label><select id="pace"><option value="1.5">Lazy, 1.5 mph</option><option value="2">Average, 2 mph</option><option value="2.5">Paddling, 2.5 mph</option></select>
+  ${ok ? `<div class="facts"><div><b>${mi}</b><span>river miles</span></div><div><b>${dur(mi / pace)}</b><span>on the water, plus stops</span></div><div><b>${bk ? bk.mi : "–"}</b><span>${bk ? "mile bike shuttle" : "no bike route yet"}</span></div></div>
+  ${t.cls === "high" ? `<div class="warn"><b>${t.text}.</b> The ${esc(DATA.gauges[gid].short)} gauge is above the safe range.</div>` : ""}
+  ${hz.length ? `<div class="warn"><b>${hz.length === 1 ? "1 spot" : hz.length + " spots"} to watch on this float</b><ul>${hz.map(p => `<li>Mile ${p.mi}: ${esc(p.name)}. ${esc(p.note)}</li>`).join("")}</ul></div>` : ""}
+  <button class="btn sand" data-act="ready">Use this float on the water</button>
+  <div class="two"><button class="btn alt" data-act="save">Save trip</button><button class="btn alt" data-act="share">Share plan</button></div>
+  <div class="map" id="rmap"></div><p class="small mute">Gold is your float.${bk ? ` The purple dashes are the bike ride back to the put-in, about ${dur(bk.mi / 10)} at 10 mph${bk.sum ? " and pieced together, so a shorter road may exist" : ""}. Many of these roads are gravel with no shoulder.` : ""} Access spots can be off by a few hundred yards.</p>
+  <div class="two"><a class="btn" target="_blank" rel="noopener" href="${gmap(a)}">Drive to put-in</a><a class="btn" target="_blank" rel="noopener" href="${gmap(b)}">Drive to take-out</a></div>` : `<div class="warn">Pick a take-out downstream of your put-in. Mile numbers go up as you head downstream.</div>`}`;
+  E.querySelector("#pace").value = String(pace);
+  if (ok) { const m = mkMap("rmap"); line(m, r.line, {color: "#2b8cbe", weight: 4}); const f = floatLine(r, a, b); line(m, f, {color: "#0a3440", weight: 11, opacity: .4}); const g = line(m, f, {color: "#f4b942", weight: 7}); if (bk) line(m, bk.line, {color: "#6b3fa0", weight: 4, dashArray: "8 7"}); dots(m, r, a, b); m.fitBounds(g.getBounds(), {padding: [26, 26]}); }
+}
+function pPoints(r, E) {
+  const {a, b} = planOf(r);
+  E.innerHTML = `<ol class="pts">${r.pts.map(p => `<li class="${p.type}${p === a || p === b ? " sel" : ""}"><span class="mi">${p.mi}</span><h3>${esc(p.name)}</h3><div class="small mute">${{public: "Public access", private: "Private, ask or pay first", road: "Bridge or road access", hazard: "Hazard", landmark: "Landmark"}[p.type]}${p.note ? ". " + esc(p.note) : ""}</div>${canUse(p) ? `<div class="pb"><button data-set="0" data-i="${p.i}">Put in</button><button data-set="1" data-i="${p.i}">Take out</button><a target="_blank" rel="noopener" href="${gmap(p)}">Directions</a></div>` : ""}</li>`).join("")}</ol>
+  <p class="small mute">Sources: ${r.src.map(([t, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)}</a>`).join(", ")}</p>`;
+}
+async function pWeather(r, E) {
+  const key = "wx." + r.id, ll = planOf(r).a.ll;
+  const draw = (w, live) => { if (part !== "weather" || route !== r.id) return; const storm = w.p.slice(0, 4).find(x => /thunder|flood/i.test(x.s));
+    E.innerHTML = `<p class="small mute">National Weather Service forecast near ${esc(planOf(r).a.name)}, ${live ? "updated just now" : "saved " + ago((Date.now() - w.at) / 36e5)}.</p>${storm ? `<div class="warn"><b>${esc(storm.n)}: ${esc(storm.s)}.</b> Ozark creeks can rise fast after rain, even rain upstream.</div>` : ""}${w.p.map(x => `<div class="wx"><b>${esc(x.n)}</b><b class="t">${esc(x.t)}°</b><span class="small mute">${esc(x.s)}. Wind ${esc(x.w)}</span><span class="small mute">${x.r ? esc(x.r) + "% rain" : ""}</span></div>`).join("")}`; };
+  const old = store.get(key, null); if (old) draw(old, false); else E.innerHTML = `<p class="mute">Getting the forecast…</p>`;
+  try { const p = await getJSON(`https://api.weather.gov/points/${ll[0].toFixed(4)},${ll[1].toFixed(4)}`), f = await getJSON(p.properties.forecast);
+    const w = {at: Date.now(), p: f.properties.periods.slice(0, 10).map(x => ({n: x.name, t: x.temperature, s: x.shortForecast, w: x.windSpeed, r: x.probabilityOfPrecipitation?.value}))}; store.set(key, w); draw(w, true);
+  } catch { if (!old && part === "weather" && route === r.id) E.innerHTML = `<div class="note">The forecast didn't load. It needs an internet connection. Try again when you have signal.</div><a class="btn alt" target="_blank" rel="noopener" href="https://forecast.weather.gov/MapClick.php?lat=${ll[0]}&lon=${ll[1]}">Open weather.gov</a>`; }
+}
+function pWeeks(r, E) {
+  const gid = gaugeFor(r, planOf(r).a.mi), g = DATA.gauges[gid], m = MONTHS.map((n, i) => [n, monthOdds(gid, i)]), best = m.filter(x => x[1] >= 70).map(x => x[0]);
+  E.innerHTML = `<h2>${best.length ? `Best bets: ${best.length === 12 ? "any month" : best.join(", ")}` : "Floats mostly after rain"}</h2><p class="mute">Share of days the ${esc(g.short)} gauge sat in the floatable range.</p>${m.map(([n, o], i) => `<div class="wk${i === now.getMonth() ? " now" : ""}"><span>${n}</span><i><u style="width:${o ?? 0}%"></u></i><b>${o == null ? "–" : o + "%"}</b></div>`).join("")}<p class="small mute">From USGS daily flows, December 2023 to November 2026. This looks at water level only, not weather.</p>`;
+}
+const SEASON = ["Cold water. Bass hold in deep, slow pools. Fish small baits slowly at midday.", "Still cold. The first warm spells wake fish up near deep cover.", "Water warms into the 50s. Bass move toward the heads of pools.", "Prime time, with active fish and rising water.", "Spawn. Bass guard beds in calm water, so release them quickly.", "Excellent. Try topwater early and late.", "Hot and low. Fish shade and riffle heads early and late.", "Lowest water of the year. Wade the deeper runs.", "Nights cool off and fish feed harder.", "Some of the year's best fishing if rain brings the water up.", "Fish slide toward winter pools. Warm afternoons are best.", "Cold and slow. Take short trips on sunny days and dress for a swim."];
+function pFish(r, E) {
+  E.innerHTML = `<h2>${MONTHS[now.getMonth()]}: what to expect</h2><p>${SEASON[now.getMonth()]}</p><h2>What's here</h2><p>${esc(r.fish.species)}.</p><p>${esc(r.fish.notes)}</p><div class="note">${esc(r.fish.reg)}</div><div class="pb"><a target="_blank" rel="noopener" href="${{MO: "https://mdc.mo.gov/fishing", AR: "https://www.agfc.com/fishing/", OK: "https://www.wildlifedepartment.com/fishing"}[r.state]}">Rules and licenses</a></div>`;
+}
+function vMap() {
+  V.innerHTML = `<div id="amap" class="map" style="margin:0;height:calc(100dvh - var(--tab))"></div>`; V.style.paddingBottom = "0";
+  const m = mkMap("amap"), all = L.featureGroup().addTo(m), spots = L.layerGroup();
+  for (const r of DATA.rivers) { const c = {good: "#1f9a63", low: "#d9901a", high: "#c8412b", na: "#2b7fa3"}[rating(r.gauges[0][0]).cls];
+    L.polyline(r.line, {color: c, weight: 6}).addTo(all).bindPopup(`<b>${esc(r.name)}</b><br>${rating(r.gauges[0][0]).text}<a class="btn" href="#${r.id}">Open river</a>`);
+    L.marker(r.line[r.line.length >> 1], {icon: L.divIcon({className: "nm", iconSize: null, html: `<span>${esc(r.name.replace(/ (River|Creek|National River|of the White)$/, "").replace(" National", ""))}</span>`})}).addTo(m).on("click", () => { location.hash = r.id; });
+    for (const p of r.pts.filter(canUse)) L.circleMarker(p.ll, {radius: 5, color: "#fff", weight: 1.5, fillColor: COL[p.type], fillOpacity: 1}).addTo(spots).bindPopup(`<b>${esc(p.name)}</b><br>${esc(r.name)}, mile ${p.mi}<a class="btn" href="#${r.id}">Open river</a>`); }
+  m.on("zoomend", () => m.getZoom() >= 11 ? spots.addTo(m) : spots.remove());
+  m.fitBounds(all.getBounds(), {padding: [28, 28]});
+  if (here) L.marker(here, {icon: L.divIcon({className: "me", iconSize: [22, 22]})}).addTo(m);
+}
+
+/* ---------- on the water ---------- */
+let trip = store.get("active", null), ready = store.get("ready", null), watch = null, lock = null, gps = null, gpsErr = "", fm = null, meDot = null, trk = null, alerted = {};
+function startGPS() {
+  if (watch != null || !navigator.geolocation) { if (!navigator.geolocation) gpsErr = "This device has no GPS available here."; return; }
+  watch = navigator.geolocation.watchPosition(onFix, e => { gpsErr = e.code === 1 ? "Location is turned off for this app. Allow it in your phone's settings." : "Looking for GPS. Hold the phone where it can see the sky."; paintHud(); }, {enableHighAccuracy: true, maximumAge: 5000, timeout: 30000});
+  awake();
+}
+async function awake() { try { if (trip && "wakeLock" in navigator && document.visibilityState === "visible") lock = await navigator.wakeLock.request("screen"); } catch {} }
+function stopGPS() { if (watch != null) navigator.geolocation.clearWatch(watch); watch = null; lock?.release?.().catch(() => {}); lock = null; }
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { awake(); if (Date.now() - (LV.got || 0) > 6e5) loadLevels(); } });
+function onFix(p) {
+  gpsErr = ""; const ll = [p.coords.latitude, p.coords.longitude], t = p.timestamp || Date.now(); here = ll; gps = {ll, acc: p.coords.accuracy, t};
+  if (trip && p.coords.accuracy < 60) { const q = trip.track.at(-1), d = q ? hav(q, ll) : 0;
+    if (!q || d > .012) { if (q) trip.dist += d; trip.track.push([+ll[0].toFixed(5), +ll[1].toFixed(5), t]); if (trip.track.length > 4000) trip.track = trip.track.filter((_, i) => i % 2 === 0 || i > 3990); store.set("active", trip); } }
+  paintHud();
+}
+function status() {
+  const r = R[trip.r], a = r.pts[trip.a], b = r.pts[trip.b]; if (!gps) return {r, a, b};
+  const L_ = locate(r, gps.ll), onRiver = L_.off < .35, mi = L_.mi, left = b.mi - mi;
+  // pace over the last 30 minutes of track, once there is enough to trust
+  let sp = pace, own = false; const tr = trip.track, e = tr.at(-1), s = e && tr.find(x => e[2] - x[2] < 18e5);
+  if (s && e[2] - s[2] > 6e5) { const v = (locate(r, e).mi - locate(r, s).mi) / ((e[2] - s[2]) / 36e5); if (v > .5 && v < 8) { sp = v; own = true; } }
+  const next = r.pts.filter(p => p.mi > mi - .05 && p.mi <= b.mi && (p === b || risky(p) || p.type !== "private")).sort((x, y) => x.mi - y.mi)[0];
+  const haz = r.pts.filter(p => p.mi > mi - .05 && p.mi <= b.mi && risky(p)).sort((x, y) => x.mi - y.mi)[0];
+  return {r, a, b, onRiver, off: L_.off, mi, left, sp, own, next, haz};
+}
+function vFloat() {
+  if (trip) { V.innerHTML = `<div id="fmap" class="map fmap"></div><div id="next"></div><section class="hud" id="hud"></section><div class="pad"><div class="two"><button class="btn alt" data-act="where">Send my location</button><button class="btn red" data-act="end">End float</button></div><p class="small mute">Keep the app open to track. Phones pause GPS when an app is closed or the screen is off, so this keeps your screen on. Bring a power bank and a dry bag. Hazard spots are placed by river mile and can be off, so always look ahead.</p></div>`;
+    const r = R[trip.r], a = r.pts[trip.a], b = r.pts[trip.b]; fm = mkMap("fmap"); line(fm, r.line, {color: "#2b8cbe", weight: 4}); const g = line(fm, floatLine(r, a, b), {color: "#f4b942", weight: 7}); dots(fm, r, a, b); trk = line(fm, trip.track.map(x => [x[0], x[1]]), {color: "#1b74e4", weight: 4}); meDot = null; fm.fitBounds(g.getBounds(), {padding: [20, 20]}); startGPS(); paintHud(); return; }
+  const r = ready && R[ready.r];
+  V.innerHTML = `<div class="top"><h1>On the water</h1><p class="mute">Follow your float by GPS: miles to the take-out, when you'll get there, and what's coming up. It works without cell service.</p></div><div class="pad">${r ? (() => { const a = r.pts[ready.a], b = r.pts[ready.b], t = rating(gaugeFor(r, a.mi)); return `<h2>${esc(r.name)}</h2><p>${esc(a.name)} to ${esc(b.name)}</p><div class="facts"><div><b>${(b.mi - a.mi).toFixed(1)}</b><span>river miles</span></div><div><b>${dur((b.mi - a.mi) / pace)}</b><span>at ${pace} mph</span></div><div><b class="${t.cls}" style="font-size:18px">${t.text}</b></div></div>${t.cls === "high" ? `<div class="warn"><b>The river is too high.</b> Don't launch.</div>` : ""}<button class="btn sand" data-act="start">Start float</button><div class="two"><a class="btn alt" href="#${r.id}">Change it</a><button class="btn alt" data-act="share">Share plan</button></div>`; })() : `<div class="note">Pick a river and plan a float first. Then tap <b>Use this float on the water</b> and it shows up here.</div><a class="btn" href="#rivers">Choose a river</a>`}</div>`;
+}
+function paintHud() {
+  const H = document.getElementById("hud"), N = document.getElementById("next"); if (!trip || !H) return;
+  const s = status(), el = (Date.now() - trip.start) / 36e5;
+  if (!gps) { H.innerHTML = `<h3>${esc(s.r.name)}</h3><p>${esc(gpsErr || "Finding you…")}</p>`; N.innerHTML = ""; return; }
+  if (!meDot) { meDot = L.marker(gps.ll, {icon: L.divIcon({className: "me", iconSize: [22, 22]})}).addTo(fm); if (s.onRiver) fm.setView(gps.ll, 14); } else { meDot.setLatLng(gps.ll); if (s.onRiver) fm.panTo(gps.ll); }
+  trk.setLatLngs(trip.track.map(x => [x[0], x[1]]));
+  const weak = gps.acc > 60 ? `<p class="small">Weak GPS, within ${Math.round(gps.acc * 3.28)} ft.</p>` : gpsErr ? `<p class="small">${esc(gpsErr)} Last fix ${clock(gps.t)}.</p>` : "";
+  if (!s.onRiver) { N.innerHTML = ""; H.innerHTML = `<h3>You're ${s.off < 10 ? s.off.toFixed(1) : Math.round(s.off)} miles from the ${esc(s.r.name)}</h3><p>River miles start counting when you reach the water.</p>${weak}`; return; }
+  const n = s.haz && s.haz.mi - s.mi < 1.5 ? s.haz : s.next, hz = n && risky(n), d = n ? Math.max(0, n.mi - s.mi) : 0;
+  N.innerHTML = s.left <= -.15 ? `<div class="next haz"><b>You may have passed your take-out</b>${esc(s.b.name)} was about ${(-s.left).toFixed(1)} miles back.</div>` : n ? `<div class="next${hz ? " haz" : ""}"><b>${d < .1 ? "Right about here" : `In ${d.toFixed(1)} miles`}: ${esc(n.name)}</b>${esc(n === s.b && !hz ? "Your take-out" : n.note)}</div>` : "";
+  if (hz && d < .75 && !alerted[n.i]) { alerted[n.i] = 1; navigator.vibrate?.([300, 150, 300, 150, 300]); }
+  H.innerHTML = `<div class="big">${Math.max(0, s.left).toFixed(1)} <small>miles to take-out</small></div><div class="facts"><div><b>${s.left > 0 ? clock(Date.now() + s.left / s.sp * 36e5) : "Now"}</b><span>arrive at ${s.sp.toFixed(1)} mph${s.own ? ", your pace" : ""}</span></div><div><b>${s.mi.toFixed(1)}</b><span>river mile, about</span></div><div><b>${dur(el)}</b><span>${trip.dist.toFixed(1)} mi tracked</span></div></div>${weak}`;
+}
+setInterval(() => { if (route === "float") paintHud(); }, 30000);
+
+/* ---------- trips and safety ---------- */
+let saved = store.get("saved", []), log = store.get("log", []);
+function vTrips() {
+  const tot = log.reduce((s, x) => s + x.dist, 0);
+  V.innerHTML = `<div class="top"><h1>My trips</h1></div><div class="pad">${log.length ? `<div class="facts"><div><b>${log.length}</b><span>${log.length === 1 ? "float" : "floats"}</span></div><div><b>${tot.toFixed(1)}</b><span>miles tracked</span></div><div><b>${new Set(log.map(x => x.r)).size}</b><span>of 13 rivers</span></div></div>` : ""}
+  <h2>Saved plans</h2>${saved.map((x, i) => { const r = R[x.r]; return `<div class="tl"><h3>${esc(r.name)}</h3><div class="st ${rating(gaugeFor(r, r.pts[x.a].mi)).cls}">${rating(gaugeFor(r, r.pts[x.a].mi)).text}</div><p>${esc(r.pts[x.a].name)} to ${esc(r.pts[x.b].name)}, ${(r.pts[x.b].mi - r.pts[x.a].mi).toFixed(1)} mi</p><div class="pb"><button data-open="${i}">Open</button><button data-del="saved" data-i="${i}">Remove</button></div></div>`; }).join("") || `<p class="mute">Nothing saved yet. Plan a float and tap Save trip.</p>`}
+  <h2>Float log</h2>${log.map((x, i) => `<div class="tl"><h3>${esc(R[x.r].name)}</h3><p>${new Date(x.start).toLocaleDateString([], {weekday: "short", month: "short", day: "numeric", year: "numeric"})}, ${x.dist.toFixed(1)} mi in ${dur((x.end - x.start) / 36e5)}</p><label for="n${i}" class="small">Notes</label><input type="text" id="n${i}" data-note="${i}" value="${esc(x.note)}" placeholder="Fish caught, trees down, who came"><div class="pb"><button data-del="log" data-i="${i}">Delete</button></div></div>`).join("") || `<p class="mute">Your finished floats show up here.</p>`}
+  <p class="small mute">Trips are kept only on this phone. Deleting the app deletes them.</p></div>`;
+}
+const GEAR = ["Life jacket for everyone, worn", "Paddle, plus a spare", "Phone in a waterproof case", "Power bank", "Drinking water and food", "Whistle", "First aid kit", "Dry clothes in a dry bag", "Throw rope", "Car keys clipped in"];
+function vSafety() {
+  const c = store.get("gear", {});
+  V.innerHTML = `<div class="top"><h1>Safety</h1></div><div class="pad"><a class="btn red" href="tel:911">Call 911</a><div class="note" id="wh"><b>Where am I?</b><p>${here ? `${here[0].toFixed(5)}, ${here[1].toFixed(5)}` : "Tap below to get coordinates you can read to 911. This works without cell service."}</p></div><div class="two"><button class="btn alt" data-act="fix">Get my coordinates</button><button class="btn alt" data-act="where">Send my location</button></div>
+  <h2>Know before you go</h2><div class="warn"><b>Low-water bridges and dams kill good swimmers.</b> Water can pin you against them. Get out well upstream and carry around.</div><p>Stay off high, muddy or rising water. If a creek starts to rise, get out and move to high ground.</p><p>Stay clear of downed trees. Current pushes boats and people into the branches.</p><p>If you flip, get upstream of your boat, float on your back with your feet downstream, and work toward shore. Don't stand up in fast water.</p><p>In cold months, dress for the water temperature, not the air.</p><p>Tell someone your plan and when to call for help. <b>Share plan</b> on any float does this.</p>
+  <h2>Gear check</h2>${GEAR.map((g, i) => `<label class="ck"><input type="checkbox" data-gear="${i}"${c[i] ? " checked" : ""}>${g}</label>`).join("")}<div class="two"><button class="btn alt" data-act="clear">Clear checks</button></div>
+  <h2>About this app</h2><p class="small mute">Water levels come from the U.S. Geological Survey and are provisional. Forecasts come from the National Weather Service. Rivers and maps are from OpenStreetMap contributors (ODbL). Most floatable ranges are rules of thumb from paddlers. Any of this can be wrong or out of date, and none of it promises a float is safe. Check conditions yourself.</p></div>`;
+}
+
+/* ---------- sharing ---------- */
+async function share(text) { if (navigator.share) { try { await navigator.share({text}); return; } catch (e) { if (e.name === "AbortError") return; } } try { await navigator.clipboard.writeText(text); toast("Copied. Paste it into a text message."); } catch { toast("Sharing isn't available here."); } }
+function sharePlan() { const r = R[route], x = r ? planOf(r) : ready && {a: R[ready.r].pts[ready.a], b: R[ready.r].pts[ready.b]}, q = r || R[ready.r]; const h = (x.b.mi - x.a.mi) / pace;
+  share(`Float plan: ${q.name}\nPut in: ${x.a.name} (${x.a.ll.join(", ")})\nTake out: ${x.b.name} (${x.b.ll.join(", ")})\nAbout ${(x.b.mi - x.a.mi).toFixed(1)} river miles, ${dur(h)} of floating plus stops.\nI'll text you when I'm off the water. If you don't hear from me, call 911 and give them this.`); }
+const fixOnce = () => new Promise((ok, no) => { if (!navigator.geolocation) return no(Error("none")); navigator.geolocation.getCurrentPosition(p => { here = [p.coords.latitude, p.coords.longitude]; ok(here); }, no, {enableHighAccuracy: true, timeout: 20000, maximumAge: 60000}); });
+const noGPS = () => toast("Couldn't get your location. Check that location is allowed for this app.");
+
+/* ---------- routing and events ---------- */
+function render(keep) {
+  const y = scrollY; maps.forEach(m => m.remove()); maps = []; fm = null; V.style.paddingBottom = "";
+  const h = location.hash.slice(1); if (!keep && h !== route && R[h]) part = "plan"; route = R[h] || /^(map|float|trips|safety)$/.test(h) ? h : "rivers";
+  R[route] ? vRiver(R[route]) : ({rivers: vRivers, map: vMap, float: vFloat, trips: vTrips, safety: vSafety})[route]();
+  document.querySelectorAll("#tabs a").forEach(a => { const on = a.hash === "#" + (R[route] ? "rivers" : route); on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"); });
+  scrollTo(0, keep ? y : 0);
+}
+const setPlan = (r, k, i) => { const p = planOf(r), s = [p.a.i, p.b.i]; s[k] = i; plans[r.id] = s; store.set("plans", plans); };
+addEventListener("hashchange", () => render());
+V.addEventListener("change", e => { const t = e.target;
+  if (t.dataset.pick) { setPlan(R[route], +t.dataset.pick, +t.value); render(true); }
+  if (t.id === "pace") { pace = +t.value; store.set("pace", pace); render(true); }
+  if (t.dataset.gear) { const c = store.get("gear", {}); c[t.dataset.gear] = t.checked; store.set("gear", c); }
+  if (t.dataset.note) { log[+t.dataset.note].note = t.value; store.set("log", log); toast("Note saved"); }
+});
+V.addEventListener("click", async e => { const b = e.target.closest("button"); if (!b) return; const d = b.dataset, r = R[route];
+  if (d.filter) { filter = d.filter; if (filter === "near" && !here) { try { await fixOnce(); } catch { filter = "all"; noGPS(); } } render(true); }
+  if (d.part) { part = d.part; render(true); }
+  if (d.set) { setPlan(r, +d.set, +d.i); toast(d.set === "0" ? "Put-in set" : "Take-out set"); render(true); }
+  if (d.open) { const x = saved[+d.open]; plans[x.r] = [x.a, x.b]; store.set("plans", plans); location.hash = x.r; }
+  if (d.del) { if (b.textContent !== "Tap again to confirm") { b.textContent = "Tap again to confirm"; return; } const L_ = d.del === "log" ? log : saved; L_.splice(+d.i, 1); store.set(d.del, L_); render(true); }
+  const A = {
+    refresh: () => loadLevels(true),
+    ready: () => { if (trip) return toast("Finish your current float first."); const p = planOf(r); ready = {r: r.id, a: p.a.i, b: p.b.i}; store.set("ready", ready); location.hash = "float"; },
+    save: () => { const p = planOf(r); if (saved.some(x => x.r === r.id && x.a === p.a.i && x.b === p.b.i)) return toast("Already saved in My trips"); saved.unshift({r: r.id, a: p.a.i, b: p.b.i}); toast(store.set("saved", saved) ? "Saved to My trips" : "Couldn't save on this device"); },
+    share: sharePlan,
+    start: () => { trip = {...ready, start: Date.now(), dist: 0, track: []}; alerted = {}; store.set("active", trip); render(); },
+    end: () => { if (b.textContent !== "Tap again to end") { b.textContent = "Tap again to end"; return; } log.unshift({r: trip.r, a: trip.a, b: trip.b, start: trip.start, end: Date.now(), dist: trip.dist, note: ""}); store.set("log", log); trip = null; store.set("active", null); stopGPS(); location.hash = "trips"; toast("Float saved to your log"); },
+    where: async () => { try { const l = await fixOnce(); share(`I'm here: ${l[0].toFixed(5)}, ${l[1].toFixed(5)}\nhttps://maps.google.com/?q=${l[0].toFixed(5)},${l[1].toFixed(5)}`); } catch { noGPS(); } },
+    fix: async () => { b.textContent = "Finding you…"; try { await fixOnce(); } catch { noGPS(); } render(true); },
+    clear: () => { store.set("gear", {}); render(true); }
+  };
+  if (d.act) A[d.act]();
+});
+render();
+if (trip) startGPS();
+loadLevels(); setInterval(() => { if (document.visibilityState === "visible") loadLevels(); }, 15 * 60000);
+if ("serviceWorker" in navigator && location.protocol === "https:" || location.hostname === "localhost") navigator.serviceWorker?.register("sw.js").catch(() => {});
+}
