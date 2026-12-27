@@ -103,12 +103,82 @@ const now = new Date(), W = Math.min(51, Math.floor((new Date(now.getFullYear(),
 const odds = (gid, w) => { const c = DATA.hist[gid]?.p[w]; return !c || c === "-" ? null : c === "a" ? 100 : +c * 10; };
 const monthOdds = (gid, m) => { const a = []; for (let w = 0; w < 52; w++) if (new Date(now.getFullYear(), 0, 4 + w * 7).getMonth() === m && odds(gid, w) != null) a.push(odds(gid, w)); return a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : null; };
 
+/* ---------- offline maps ---------- */
+// Saved maps are USGS topo squares (public domain, no use limits). OpenStreetMap's own servers don't allow saving, so never point this at them.
+const topo = (z, x, y) => `https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/${z}/${y}/${x}`;
+const BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+const NEARBY = {8: 3, 9: 3, 10: 3, 11: 3, 12: 3, 13: 2.5, 14: 1.5, 15: .4}; // zoom level: miles saved on each side of the river
+const TILE_KB = 26, CAN_SAVE = !PREVIEW && "caches" in self;
+const mapStore = id => "ofgmap-" + id; // sw.js clears old "ofg-" caches on every release, so these must not start that way
+let mapsKept = CAN_SAVE ? store.get("maps", {}) : {}, job = null; // mapsKept[id] = {n: squares saved, of: squares needed, kb, at}
+const mapDone = id => { const k = mapsKept[id]; return !!k && k.n >= k.of; };
+function tilesFor(r) {
+  const out = new Set(), pts = [...r.pts.map(p => p.ll)];
+  r.line.forEach((a, i) => { const b = r.line[i + 1]; pts.push(a); if (!b) return; const n = Math.ceil(hav(a, b) / .15); for (let j = 1; j < n; j++) pts.push([a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n]); });
+  for (const z in NEARBY) { const n = 2 ** z;
+    for (const [la, lo] of pts) { const s = Math.sin(la * Math.PI / 180), x = (lo + 180) / 360 * n, y = (.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n, q = NEARBY[z] * n / (24902 * Math.cos(la * Math.PI / 180));
+      for (let X = Math.floor(x - q); X <= x + q; X++) for (let Y = Math.floor(y - q); Y <= y + q; Y++) out.add(`${z}/${X}/${Y}`); } }
+  return [...out].map(t => topo(...t.split("/"))); // widest view first, so a half-finished save is still useful
+}
+const mb = kb => kb < 1024 ? "1 MB" : Math.round(kb / 1024) + " MB";
+const setKept = (id, v) => { if (v) mapsKept[id] = v; else delete mapsKept[id]; store.set("maps", mapsKept); };
+const sizes = {}; const sizeOf = r => sizes[r.id] ??= tilesFor(r).length;
+function mapBoxHTML(r) {
+  const k = mapsKept[r.id], pc = job?.id === r.id ? job.n / job.of : k ? k.n / k.of : 0, p = Math.min(99, Math.floor(pc * 100));
+  if (job?.id === r.id) return `<b>Saving the map: ${p}%</b><div class="prog"><i style="width:${p}%"></i></div><p class="small mute">Keep the app open until it finishes.</p><button class="btn alt" data-act="stopmap">Stop</button>`;
+  if (mapDone(r.id)) return `<b class="st good">Map saved for offline</b><p class="small mute">The river, access points and roads nearby will show with no signal. Uses ${mb(k.kb)} on this phone.</p>`;
+  if (k?.n) return `<b class="st low">Map only ${p}% saved</b><p class="small mute">Finish while you have a good signal. It picks up where it stopped.</p><button class="btn" data-act="savemap" data-r="${r.id}">Finish saving</button>`;
+  return `<b>No signal at the river?</b><p class="small mute">Save this river's map before you leave home. About ${mb(sizeOf(r) * TILE_KB)}, so Wi-Fi is best.</p><button class="btn" data-act="savemap" data-r="${r.id}">Save offline map</button>`;
+}
+const mapBox = r => CAN_SAVE ? `<div class="keep" data-keep="${r.id}">${mapBoxHTML(r)}</div>` : PREVIEW ? `<p class="small mute">On your phone, you can save this river's map here for when there's no signal.</p>` : "";
+const paintKeep = () => document.querySelectorAll("[data-keep]").forEach(e => { e.innerHTML = mapBoxHTML(R[e.dataset.keep]); });
+async function getTile(u, stop) {
+  for (let k = 0; ; k++) { const c = new AbortController(), t = setTimeout(() => c.abort(), 20000), end = () => c.abort(); stop.addEventListener("abort", end);
+    try { const r = await fetch(u, {signal: c.signal}); if (r.status === 404) return null; if (!r.ok) throw Error(r.status); const b = await r.blob(); if (!/^image\//.test(b.type)) throw Error("not a map square"); return b; }
+    catch (e) { if (k >= 2 || stop.aborted) throw e; await nap(1000 * (k + 1)); } finally { clearTimeout(t); stop.removeEventListener("abort", end); } }
+}
+async function saveMap(r) {
+  if (job) return toast(`Still saving ${R[job.id].name}. One map at a time.`);
+  const ac = new AbortController(), me = job = {id: r.id, n: 0, of: sizeOf(r), ac}; let kb = 0, why = null, awakeLock = null, last = 0; paintKeep();
+  try {
+    navigator.storage?.persist?.().catch(() => {}); // ask the phone not to clear it when space runs short
+    try { awakeLock = await navigator.wakeLock?.request("screen"); } catch {}
+    const all = tilesFor(r), c = await caches.open(mapStore(r.id)), have = new Set((await c.keys()).map(q => q.url)), todo = all.filter(u => !have.has(u));
+    kb = mapsKept[r.id]?.kb || have.size * TILE_KB; me.of = all.length; me.n = all.length - todo.length;
+    const one = async () => { while (todo.length && !why && !ac.signal.aborted) { const u = todo.shift();
+      try { const b = await getTile(u, ac.signal); if (b) { await c.put(u, new Response(b, {headers: {"Content-Type": b.type}})); kb += b.size / 1024; me.n++; } else me.of--; }
+      catch (e) { if (!ac.signal.aborted) { why ??= e; ac.abort(); } return; }
+      if (Date.now() - last > 250) { last = Date.now(); paintKeep(); } } };
+    await Promise.all(Array.from({length: 6}, one));
+  } catch (e) { why ??= e; }
+  awakeLock?.release?.().catch(() => {}); if (trip) awake();
+  setKept(r.id, me.n ? {n: me.n, of: me.of, kb: Math.round(kb), at: Date.now()} : null); job = null;
+  if (why) console.warn("map:", String(why));
+  toast(mapDone(r.id) ? `${r.name} map saved` : why ? why.name === "QuotaExceededError" ? "This phone is out of space. Remove a saved map in My trips, then try again." : "The signal dropped, so the map isn't finished. Try again on Wi-Fi." : "Stopped. You can finish it later.");
+  mapDone(r.id) && !/^(float|map)$/.test(route) ? render(true) : paintKeep();
+}
+async function dropMap(id) { if (job?.id === id) return toast("This map is still saving. Stop it first."); await caches.delete(mapStore(id)); setKept(id, null); toast("Map removed"); render(true); }
+// Phones can clear saved files. Count them on open, so the app never says a map is there when it isn't.
+async function checkMaps() {
+  let lost = false; for (const id of Object.keys(mapsKept)) { if (!R[id]) { await caches.delete(mapStore(id)); setKept(id, null); continue; }
+    try { const n = await caches.has(mapStore(id)) ? (await (await caches.open(mapStore(id))).keys()).length : 0; if (job?.id === id) continue; if (n < mapsKept[id].n) { lost = true; setKept(id, n ? {...mapsKept[id], n} : null); } } catch {} }
+  if (lost) paintKeep();
+}
+// Draws saved squares underneath the live map. Where a close-up wasn't saved, it enlarges the nearest wider one.
+const SavedTiles = L.GridLayer.extend({createTile(c, done) {
+  const box = document.createElement("div"); box.style.overflow = "hidden";
+  (async () => { for (let k = 0; k <= 5 && c.z - k >= 8; k++) { const f = 2 ** k, hit = await caches.match(topo(c.z - k, Math.floor(c.x / f), Math.floor(c.y / f))); if (!hit) continue;
+    const u = URL.createObjectURL(await hit.blob()), i = new Image(), w = this.getTileSize().x * f; i.alt = ""; i.onload = i.onerror = () => { URL.revokeObjectURL(u); done(null, box); };
+    i.style.cssText = `position:absolute;max-width:none;width:${w}px;height:${w}px;left:${-(c.x % f) * w / f}px;top:${-(c.y % f) * w / f}px`; i.src = u; box.append(i); return; } done(null, box); })().catch(() => done(null, box));
+  return box; }});
+
 /* ---------- maps ---------- */
 let maps = [];
 const COL = {public: "#1f7f53", private: "#a8854a", road: "#a8854a", hazard: "#c8412b", landmark: "#2b8cbe"};
 function mkMap(id) {
   const m = L.map(id, {zoomControl: false}); L.control.zoom({position: "topright"}).addTo(m); m.attributionControl.setPrefix(false);
-  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom: 18, attribution: "© OpenStreetMap contributors"}).addTo(m);
+  const kept = Object.values(mapsKept).some(x => x.n); if (kept) new SavedTiles({minNativeZoom: 8, maxNativeZoom: 15, maxZoom: 18, zIndex: 1, attribution: "Saved maps: USGS"}).addTo(m);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom: 18, zIndex: 2, errorTileUrl: BLANK, attribution: "© OpenStreetMap contributors"}).addTo(m);
   maps.push(m); return m;
 }
 const line = (m, pts, o) => L.polyline(pts, o).addTo(m);
@@ -239,7 +309,7 @@ function pPlan(r, E) {
   ${hz.length ? `<div class="warn"><b>${hz.length === 1 ? "1 spot" : hz.length + " spots"} to watch on this float</b><ul>${hz.map(p => `<li>Mile ${p.mi}: ${esc(p.name)}. ${esc(p.note)}</li>`).join("")}</ul></div>` : ""}
   <button class="btn sand" data-act="ready">Use this float on the water</button>
   <div class="two"><button class="btn alt" data-act="save">Save trip</button><button class="btn alt" data-act="share">Share plan</button></div>
-  <div class="map" id="rmap"></div><p class="small mute">Gold is your float.${bk ? ` The ${bk.x ? "green, orange and red line is" : "gray dashes are"} the bike ride back to the put-in, ${bk.hrs ? `about ${dur(bk.hrs)} with ${bk.up.toLocaleString()} ft of climbing` : `about ${dur(bk.mi / 10)} at 10 mph`}${bk.sum ? " and pieced together, so a shorter road may exist" : ""}. ${bk.x ? "Green is easy or downhill, orange is a 4 to 8% climb and red is steeper than 8%, same as the hill graph." : "Its hill colors show up once the hills have been checked, which needs a signal."} Many of these roads are gravel with no shoulder.` : ""} Access spots can be off by a few hundred yards. Pins marked as estimated can be off by a mile or more, so check a map before you drive.</p>
+  <div class="map" id="rmap"></div>${mapBox(r)}<p class="small mute">Gold is your float.${bk ? ` The ${bk.x ? "green, orange and red line is" : "gray dashes are"} the bike ride back to the put-in, ${bk.hrs ? `about ${dur(bk.hrs)} with ${bk.up.toLocaleString()} ft of climbing` : `about ${dur(bk.mi / 10)} at 10 mph`}${bk.sum ? " and pieced together, so a shorter road may exist" : ""}. ${bk.x ? "Green is easy or downhill, orange is a 4 to 8% climb and red is steeper than 8%, same as the hill graph." : "Its hill colors show up once the hills have been checked, which needs a signal."} Many of these roads are gravel with no shoulder.` : ""} Access spots can be off by a few hundred yards. Pins marked as estimated can be off by a mile or more, so check a map before you drive.</p>
   <div class="two"><a class="btn" target="_blank" rel="noopener" href="${gmap(a)}">Drive to put-in</a><a class="btn" target="_blank" rel="noopener" href="${gmap(b)}">Drive to take-out</a></div>` : `<div class="warn">Pick a take-out downstream of your put-in. Mile numbers go up as you head downstream.</div>`}`;
   E.querySelector("#pace").value = String(pace);
   if (ok) { const m = mkMap("rmap"); line(m, r.line, {color: "#2b8cbe", weight: 4}); const f = floatLine(r, a, b); line(m, f, {color: "#0a3440", weight: 11, opacity: .4}); const g = line(m, f, {color: "#f4b942", weight: 7}); if (bk) bikeLine(m, bk); dots(m, r, a, b); m.fitBounds(g.getBounds(), {padding: [26, 26]});
@@ -363,7 +433,7 @@ function vFloat() {
   if (trip) { V.innerHTML = `<div id="fmap" class="map fmap"></div><div id="next"></div><section class="hud" id="hud"></section><div class="pad"><div class="two"><button class="btn alt" data-act="where">Send my location</button><button class="btn red" data-act="end">End float</button></div><p class="small mute">Keep the app open to track. Phones pause GPS when an app is closed or the screen is off, so this keeps your screen on. Bring a power bank and a dry bag. Hazard spots are placed by river mile and can be off, so always look ahead.</p></div>`;
     const r = R[trip.r], a = r.pts[trip.a], b = r.pts[trip.b]; fm = mkMap("fmap"); line(fm, r.line, {color: "#2b8cbe", weight: 4}); const g = line(fm, floatLine(r, a, b), {color: "#f4b942", weight: 7}); dots(fm, r, a, b); trk = line(fm, trip.track.map(x => [x[0], x[1]]), {color: "#1b74e4", weight: 4}); meDot = null; fm.fitBounds(g.getBounds(), {padding: [20, 20]}); startGPS(); paintHud(); return; }
   const r = ready && R[ready.r];
-  V.innerHTML = `<div class="top"><h1>On the water</h1><p class="mute">Follow your float by GPS: miles to the take-out, when you'll get there, and what's coming up. It works without cell service.</p></div><div class="pad">${r ? (() => { const a = r.pts[ready.a], b = r.pts[ready.b], t = rating(gaugeFor(r, a.mi)); return `<h2>${esc(r.name)}</h2><p>${esc(a.name)} to ${esc(b.name)}</p><div class="facts"><div><b>${(b.mi - a.mi).toFixed(1)}</b><span>river miles</span></div><div><b>${dur((b.mi - a.mi) / pace)}</b><span>at ${pace} mph</span></div><div><b class="${t.cls}" style="font-size:18px">${t.text}</b></div></div>${t.cls === "high" ? `<div class="warn"><b>The river is too high.</b> Don't launch.</div>` : ""}<button class="btn sand" data-act="start">Start float</button><div class="two"><a class="btn alt" href="#${r.id}">Change it</a><button class="btn alt" data-act="share">Share plan</button></div>`; })() : `<div class="note">Pick a river and plan a float first. Then tap <b>Use this float on the water</b> and it shows up here.</div><a class="btn" href="#rivers">Choose a river</a>`}</div>`;
+  V.innerHTML = `<div class="top"><h1>On the water</h1><p class="mute">Follow your float by GPS: miles to the take-out, when you'll get there, and what's coming up. It works without cell service.</p></div><div class="pad">${r ? (() => { const a = r.pts[ready.a], b = r.pts[ready.b], t = rating(gaugeFor(r, a.mi)); return `<h2>${esc(r.name)}</h2><p>${esc(a.name)} to ${esc(b.name)}</p><div class="facts"><div><b>${(b.mi - a.mi).toFixed(1)}</b><span>river miles</span></div><div><b>${dur((b.mi - a.mi) / pace)}</b><span>at ${pace} mph</span></div><div><b class="${t.cls}" style="font-size:18px">${t.text}</b></div></div>${t.cls === "high" ? `<div class="warn"><b>The river is too high.</b> Don't launch.</div>` : ""}<button class="btn sand" data-act="start">Start float</button>${mapBox(r)}<div class="two"><a class="btn alt" href="#${r.id}">Change it</a><button class="btn alt" data-act="share">Share plan</button></div>`; })() : `<div class="note">Pick a river and plan a float first. Then tap <b>Use this float on the water</b> and it shows up here.</div><a class="btn" href="#rivers">Choose a river</a>`}</div>`;
 }
 function paintHud() {
   const H = document.getElementById("hud"), N = document.getElementById("next"); if (!trip || !H) return;
@@ -384,8 +454,9 @@ setInterval(() => { if (route === "float") paintHud(); }, 30000);
 let saved = store.get("saved", []), log = store.get("log", []);
 function vTrips() {
   const tot = log.reduce((s, x) => s + x.dist, 0);
-  V.innerHTML = `<div class="top"><h1>My trips</h1></div><div class="pad">${log.length ? `<div class="facts"><div><b>${log.length}</b><span>${log.length === 1 ? "float" : "floats"}</span></div><div><b>${tot.toFixed(1)}</b><span>miles tracked</span></div><div><b>${new Set(log.map(x => x.r)).size}</b><span>of 13 rivers</span></div></div>` : ""}
+  V.innerHTML = `<div class="top"><h1>My trips</h1></div><div class="pad">${log.length ? `<div class="facts"><div><b>${log.length}</b><span>${log.length === 1 ? "float" : "floats"}</span></div><div><b>${tot.toFixed(1)}</b><span>miles tracked</span></div><div><b>${new Set(log.map(x => x.r)).size}</b><span>of ${DATA.rivers.length} rivers</span></div></div>` : ""}
   <h2>Saved plans</h2>${saved.map((x, i) => { const r = R[x.r]; return `<div class="tl"><h3>${esc(r.name)}</h3><div class="st ${rating(gaugeFor(r, r.pts[x.a].mi)).cls}">${rating(gaugeFor(r, r.pts[x.a].mi)).text}</div><p>${esc(r.pts[x.a].name)} to ${esc(r.pts[x.b].name)}, ${(r.pts[x.b].mi - r.pts[x.a].mi).toFixed(1)} mi</p><div class="pb"><button data-open="${i}">Open</button><button data-del="saved" data-i="${i}">Remove</button></div></div>`; }).join("") || `<p class="mute">Nothing saved yet. Plan a float and tap Save trip.</p>`}
+  ${CAN_SAVE ? `<h2>Offline maps</h2>${Object.entries(mapsKept).filter(([id]) => R[id]).map(([id, k]) => `<div class="tl"><h3>${esc(R[id].name)}</h3><p>${mapDone(id) ? "Saved" : `${Math.floor(k.n / k.of * 100)}% saved`}, ${mb(k.kb)}</p><div class="pb"><a href="#${id}">Open</a><button data-act="dropmap" data-r="${id}">Remove</button></div></div>`).join("") || `<p class="mute">None yet. Open a river and tap Save offline map.</p>`}` : ""}
   <h2>Float log</h2>${log.map((x, i) => `<div class="tl"><h3>${esc(R[x.r].name)}</h3><p>${new Date(x.start).toLocaleDateString([], {weekday: "short", month: "short", day: "numeric", year: "numeric"})}, ${x.dist.toFixed(1)} mi in ${dur((x.end - x.start) / 36e5)}</p><label for="n${i}" class="small">Notes</label><input type="text" id="n${i}" data-note="${i}" value="${esc(x.note)}" placeholder="Fish caught, trees down, who came"><div class="pb"><button data-del="log" data-i="${i}">Delete</button></div></div>`).join("") || `<p class="mute">Your finished floats show up here.</p>`}
   <p class="small mute">Trips are kept only on this phone. Deleting the app deletes them.</p></div>`;
 }
@@ -395,7 +466,7 @@ function vSafety() {
   V.innerHTML = `<div class="top"><h1>Safety</h1></div><div class="pad"><a class="btn red" href="tel:911">Call 911</a><div class="note" id="wh"><b>Where am I?</b><p>${here ? `${here[0].toFixed(5)}, ${here[1].toFixed(5)}` : "Tap below to get coordinates you can read to 911. This works without cell service."}</p></div><div class="two"><button class="btn alt" data-act="fix">Get my coordinates</button><button class="btn alt" data-act="where">Send my location</button></div>
   <h2>Know before you go</h2><div class="warn"><b>Low-water bridges and dams kill good swimmers.</b> Water can pin you against them. Get out well upstream and carry around.</div><p>Stay off high, muddy or rising water. If a creek starts to rise, get out and move to high ground.</p><p>Stay clear of downed trees. Current pushes boats and people into the branches.</p><p>If you flip, get upstream of your boat, float on your back with your feet downstream, and work toward shore. Don't stand up in fast water.</p><p>In cold months, dress for the water temperature, not the air.</p><p>Tell someone your plan and when to call for help. <b>Share plan</b> on any float does this.</p>
   <h2>Gear check</h2>${GEAR.map((g, i) => `<label class="ck"><input type="checkbox" data-gear="${i}"${c[i] ? " checked" : ""}>${g}</label>`).join("")}<div class="two"><button class="btn alt" data-act="clear">Clear checks</button></div>
-  <h2>About this app</h2><p class="small mute">Water levels come from the U.S. Geological Survey and are provisional. Forecasts come from the National Weather Service. Rivers and maps are from OpenStreetMap contributors (ODbL). Most floatable ranges are rules of thumb from paddlers. Any of this can be wrong or out of date, and none of it promises a float is safe. Check conditions yourself.</p></div>`;
+  <h2>About this app</h2><p class="small mute">Water levels come from the U.S. Geological Survey and are provisional. Forecasts come from the National Weather Service. Rivers and maps are from OpenStreetMap contributors (ODbL). Saved offline maps are from the U.S. Geological Survey. Most floatable ranges are rules of thumb from paddlers. Any of this can be wrong or out of date, and none of it promises a float is safe. Check conditions yourself.</p></div>`;
 }
 
 /* ---------- sharing ---------- */
@@ -431,6 +502,9 @@ V.addEventListener("click", async e => { const b = e.target.closest("button"); i
   const A = {
     bike: () => { part = "bike"; bikeSel = 0; render(true); document.querySelector(".jump").scrollIntoView(); },
     ride: () => { if (bikeWatch != null) { stopRide(); b.textContent = "Follow my ride"; return; } if (!navigator.geolocation) return noGPS(); b.textContent = "Stop following"; bikeWatch = navigator.geolocation.watchPosition(onRide, () => { noGPS(); stopRide(); b.textContent = "Follow my ride"; }, {enableHighAccuracy: true, maximumAge: 4000, timeout: 30000}); },
+    savemap: () => saveMap(R[d.r]),
+    stopmap: () => job?.ac.abort(),
+    dropmap: () => { if (b.textContent !== "Tap again to confirm") { b.textContent = "Tap again to confirm"; return; } dropMap(d.r); },
     refresh: () => loadLevels(true),
     locate: () => findNear(true),
     ready: () => { if (trip) return toast("Finish your current float first."); const p = planOf(r); ready = {r: r.id, a: p.a.i, b: p.b.i}; store.set("ready", ready); location.hash = "float"; },
@@ -445,6 +519,7 @@ V.addEventListener("click", async e => { const b = e.target.closest("button"); i
   if (d.act) A[d.act]();
 });
 render();
+if (CAN_SAVE) checkMaps();
 if (trip) startGPS();
 // Once someone has turned distances on, keep them current as they travel.
 const relocate = () => { if (near && !trip && document.visibilityState === "visible" && Date.now() - near.t > 10 * 60000) findNear(false); };
@@ -453,7 +528,7 @@ loadLevels(); setInterval(() => { if (document.visibilityState === "visible") lo
 // Get new versions by itself: check on open and whenever the app comes back to the front, then reload once.
 if ("serviceWorker" in navigator && !PREVIEW && (location.protocol === "https:" || location.hostname === "localhost")) {
   const had = !!navigator.serviceWorker.controller; let done = false, waiting = false;
-  const swap = () => { if (done) return; if (trip) { waiting = true; return; } done = true; location.reload(); }; // never during a float
+  const swap = () => { if (done) return; if (trip || job) { waiting = true; return; } done = true; location.reload(); }; // never during a float or a map save
   navigator.serviceWorker.addEventListener("controllerchange", () => { if (had) swap(); });
   navigator.serviceWorker.register("sw.js", {updateViaCache: "none"}).then(r => { const chk = () => { if (document.visibilityState === "visible") { r.update().catch(() => {}); if (waiting) swap(); } }; chk(); document.addEventListener("visibilitychange", chk); }).catch(() => {});
 }
