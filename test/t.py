@@ -16,7 +16,7 @@ def wx(r):
   else: r.fulfill(json={"properties":{"periods":[{"name":"Tonight","temperature":40,"shortForecast":"Thunderstorms","windSpeed":"5 mph","probabilityOfPrecipitation":{"value":60}}]*8}},headers=h)
 import math
 def bike(r):
-  q=urllib.parse.unquote(r.request.url);A,B=[[float(z) for z in y.split(',')] for y in re.search(r'lonlats=([^&]+)',q).group(1).split('|')];k={'trekking':1,'safety':2,'shortest':.3}[re.search('profile=(\\w+)',q).group(1)]
+  q=urllib.parse.unquote(r.request.url);A,B=[[float(z) for z in y.split(',')] for y in re.search(r'lonlats=([^&]+)',q).group(1).split('|')];k={'trekking':1,'safety':2,'car-vario':.3}[re.search('profile=([\\w-]+)',q).group(1)]
   if 'alternativeidx=1' in q: return r.abort()
   C=[[A[0]+(B[0]-A[0])*i/80+.01*k*math.sin(i/8),A[1]+(B[1]-A[1])*i/80+.006*k*math.sin(i/11),250+60/k*math.sin(i/9)+i/4] for i in range(81)]
   hdr=['Longitude','Latitude','Elevation','Distance','CostPerKm','ElevCost','TurnCost','NodeCost','InitialCost','WayTags','NodeTags','Time','Energy']
@@ -42,7 +42,7 @@ with sync_playwright() as p:
     for t in('plan','bike','points','weather','weeks','fish'):
       g.click(f'[data-part={t}]');g.wait_for_timeout(250 if t=='bike' else 60);wide(r+t)
       if r=='elk':S('2'+t);
-  g.goto(U+'#elk');g.wait_for_timeout(200);S('bk0');g.click('[data-act=bike]');g.wait_for_selector('.opts');g.wait_for_timeout(300);S('bk1');print(g.inner_text('.opts'));g.evaluate('scrollBy(0,560)');g.click('[data-act=ride]');g.wait_for_timeout(300);print('ride:',g.inner_text('#rideinfo'));S('bk2')
+  g.goto(U+'#elk');g.wait_for_timeout(200);S('bk0');g.click('[data-act=bike]');g.wait_for_selector('.opts',timeout=30000);g.wait_for_timeout(300);S('bk1');print(g.inner_text('.opts'));g.evaluate('scrollBy(0,560)');g.click('[data-act=ride]');g.wait_for_timeout(300);print('ride:',g.inner_text('#rideinfo'));S('bk2')
   g.click('[data-part=plan]');g.click('[data-act=save]');g.evaluate('scrollTo(0,620)');g.wait_for_timeout(200);S('3plan2')
   g.click('[data-act=ready]');g.wait_for_timeout(200);S('4ready');g.click('[data-act=start]');g.wait_for_timeout(800);S('5float')
   c.set_geolocation({'latitude':36.5846,'longitude':-94.4518,'accuracy':8});g.wait_for_timeout(700);S('6haz');print(g.inner_text('#next'),'|',g.inner_text('#hud'))

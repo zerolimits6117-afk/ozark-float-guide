@@ -9,6 +9,8 @@ const dur = h => { const m = Math.max(0, Math.round(h * 60)); return `${Math.flo
 const clock = d => new Date(d).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
 let toastT; const toast = s => { const t = document.getElementById("toast"); t.textContent = s; t.className = "on"; clearTimeout(toastT); toastT = setTimeout(() => t.className = "", 3500); };
 
+try { for (const k of Object.keys(localStorage)) if (k.startsWith("ofg.bike.")) localStorage.removeItem(k); } catch {} // early routes, replaced
+
 /* ---------- geometry ---------- */
 const decode = s => { let i = 0, la = 0, lo = 0; const o = []; while (i < s.length) { for (let k = 0; k < 2; k++) { let sh = 0, r = 0, b; do { b = s.charCodeAt(i++) - 63; r |= (b & 31) << sh; sh += 5; } while (b >= 32); const d = r & 1 ? ~(r >> 1) : r >> 1; if (k) lo += d; else la += d; } o.push([la / 1e5, lo / 1e5]); } return o; };
 const hav = (a, b) => { const r = Math.PI / 180, x = Math.sin((b[0] - a[0]) * r / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin((b[1] - a[1]) * r / 2) ** 2; return 7917.6 * Math.asin(Math.sqrt(x)); };
@@ -123,7 +125,7 @@ const RISK = /danger|portage|low-water|slab|\bdam\b|ledge|scout|walk boats/i;
 const risky = p => p.type === "hazard" || RISK.test(p.name + " " + p.note);
 const gmap = p => `https://www.google.com/maps/dir/?api=1&destination=${p.ll[0]},${p.ll[1]}`;
 function bikeFor(r, a, b) {
-  const sv = store.get(`bike.${r.id}.${a.i}-${b.i}`, null)?.r[0]; if (sv) return {mi: sv.mi, line: sv.ll, up: sv.up, hrs: sv.hrs};
+  const sv = store.get(`bike2.${r.id}.${a.i}-${b.i}`, null)?.r[0]; if (sv) return {mi: sv.mi, line: sv.ll, up: sv.up, hrs: sv.hrs};
   const B = DATA.bike[r.id] || {}, x = B[a.i + "-" + b.i]; if (x) return {mi: x[0], line: decode(x[1])};
   const s = r.pts.filter(canUse).map(p => p.i); let mi = 0, l = [];
   for (let k = s.indexOf(a.i); k < s.indexOf(b.i); k++) { const y = B[s[k] + "-" + s[k + 1]]; if (!y) return null; mi += y[0]; l = l.concat(decode(y[1])); }
@@ -132,7 +134,8 @@ function bikeFor(r, a, b) {
 
 /* ---------- bike routes: roads, hills and traffic ---------- */
 // Candidate routes come from BRouter (OpenStreetMap roads + satellite elevation). Each is scored here for a loaded rider on a hilly gravel road.
-const PROFILES = [["trekking", 0], ["trekking", 1], ["safety", 0], ["shortest", 0]];
+const PROFILES = [["trekking", 0], ["safety", 0], ["trekking", 1]];
+const nap = ms => new Promise(ok => setTimeout(ok, ms));
 const BUSY = {motorway: 3, trunk: 3, primary: 2, secondary: 1}, LOOSE = /gravel|unpaved|dirt|ground|earth|pebble|compacted|sand|grass|mud|rock/;
 function rideMph(grade, loose) { // steady 110 W, 100 kg of rider, bike and gear
   if (grade > .11) return 2.6; // walking the bike
@@ -144,17 +147,21 @@ function gradeRoute(j) {
   const mi = cum.at(-1), n = Math.max(2, Math.round(mi / .06)), st = mi / n, raw = [];
   for (let k = 0, i = 0; k <= n; k++) { const d = Math.min(mi, k * st); while (i < cum.length - 2 && cum[i + 1] < d) i++; const t = (d - cum[i]) / ((cum[i + 1] - cum[i]) || 1); raw.push(((c[i][2] ?? 0) * (1 - t) + (c[i + 1][2] ?? c[i][2] ?? 0) * t) * 3.281); }
   const el = raw.map((_, k) => { const a = raw.slice(Math.max(0, k - 1), k + 2); return a.reduce((x, y) => x + y, 0) / a.length; });
-  const M = f.properties.messages, H = M[0], iD = H.indexOf("Distance"), iW = H.indexOf("WayTags"), iN = H.indexOf("NodeTags"), seg = []; let tot = 0, ford = false;
-  for (const m of M.slice(1)) { const t = m[iW] || "", d = +m[iD] / 1609.34, hw = /(?:^| )highway=(\w+)/.exec(t)?.[1]?.replace("_link", ""), sf = /(?:^| )surface=(\S+)/.exec(t)?.[1]; if (/ford=yes/.test(t + " " + (m[iN] || ""))) ford = true; seg.push({to: tot += d, busy: BUSY[hw] || 0, loose: sf ? LOOSE.test(sf) : hw === "track", known: !!sf || /^(motorway|trunk|primary|secondary)$/.test(hw)}); }
+  const M = f.properties.messages, H = M[0], iD = H.indexOf("Distance"), iW = H.indexOf("WayTags"), iN = H.indexOf("NodeTags"), seg = []; let tot = 0, ford = false, foot = 0;
+  for (const m of M.slice(1)) { const t = m[iW] || "", d = +m[iD] / 1609.34, hw = /(?:^| )highway=(\w+)/.exec(t)?.[1]?.replace("_link", ""), sf = /(?:^| )surface=(\S+)/.exec(t)?.[1]; if (/bicycle=no|access=(private|no)/.test(t) || /highway=(path|footway|bridleway|steps)/.test(t) && !/bicycle=(yes|designated|permissive)/.test(t)) foot += d; if (/ford=yes/.test(t + " " + (m[iN] || ""))) ford = true; seg.push({to: tot += d, busy: BUSY[hw] || 0, loose: sf ? LOOSE.test(sf) : hw === "track", known: !!sf || /^(motorway|trunk|primary|secondary)$/.test(hw)}); }
   let up = 0, down = 0, hrs = 0, busy = 0, loose = 0, unk = 0, walk = 0, pain = 0, max = 0; const g = [];
   for (let k = 0, i = 0; k < n; k++) { const at = (k + .5) * st * tot / mi; while (i < seg.length - 1 && seg[i].to < at) i++; const q = seg[i] || {}, dh = el[k + 1] - el[k], gr = dh / (st * 5280); g.push(+gr.toFixed(3)); dh > 0 ? up += dh : down -= dh; if (gr > max) max = gr; if (gr > .11) walk += st;
     hrs += st / rideMph(gr, q.loose || !q.known); if (q.busy > 1) busy += st; if (q.loose) loose += st; if (!q.known) unk += st; pain += st * [0, .05, .14, .4][q.busy || 0]; }
-  return {ll, el: el.map(x => Math.round(x)), g, mi: +mi.toFixed(1), up: Math.round(up / 10) * 10, down: Math.round(down / 10) * 10, hrs, busy: +busy.toFixed(1), loose: +loose.toFixed(1), unk: +unk.toFixed(1), walk: +walk.toFixed(1), max: Math.round(max * 100), ford, score: hrs + pain};
+  return {ll, el: el.map(x => Math.round(x)), g, mi: +mi.toFixed(1), up: Math.round(up / 10) * 10, down: Math.round(down / 10) * 10, hrs, busy: +busy.toFixed(1), loose: +loose.toFixed(1), unk: +unk.toFixed(1), walk: +walk.toFixed(1), max: Math.round(max * 100), ford, foot: +foot.toFixed(1), score: hrs + pain + foot * .8};
 }
-const bikeKey = (r, a, b) => `bike.${r.id}.${a.i}-${b.i}`;
+const bikeKey = (r, a, b) => `bike2.${r.id}.${a.i}-${b.i}`;
 async function findBike(r, a, b) {
-  const got = []; let err;
-  for (const [pr, alt] of PROFILES) { try { got.push(gradeRoute(await getJSON(`https://brouter.de/brouter?lonlats=${b.ll[1]},${b.ll[0]}|${a.ll[1]},${a.ll[0]}&profile=${pr}&alternativeidx=${alt}&format=geojson`, 25000))); } catch (e) { err = e; console.warn("bike:", pr, alt, String(e)); } }
+  // Boats get to an access by car, so first find where a car can reach each end. That keeps a route from starting on a trail or the wrong bank.
+  const ask = async (p, q, pr, alt) => { const u = `https://brouter.de/brouter?lonlats=${p[1]},${p[0]}|${q[1]},${q[0]}&profile=${pr}&alternativeidx=${alt}&format=geojson`; for (let k = 0; ; k++) { try { return gradeRoute(await getJSON(u, 25000)); } catch (e) { if (k || !navigator.onLine) throw e; await nap(3500); } } };
+  let got = [], err, p = b.ll, q = a.ll;
+  try { const car = await ask(p, q, "car-vario", 0); p = car.ll[0]; q = car.ll.at(-1); got.push(car); } catch (e) { err = e; }
+  for (const [pr, alt] of PROFILES) { await nap(600); try { got.push(await ask(p, q, pr, alt)); } catch (e) { err = e; console.warn("bike:", pr, alt, String(e)); } }
+  if (got.some(x => x.foot < .3)) got = got.filter(x => x.foot < .3);
   if (!got.length) throw err;
   got.sort((x, y) => x.score - y.score);
   const same = (x, y) => Math.abs(x.mi - y.mi) < .25 && Math.abs(x.up - y.up) < 60, u = got.filter((x, i) => !got.slice(0, i).some(y => same(x, y))), best = u[0], out = [{...best, why: "Best overall"}];
@@ -221,16 +228,16 @@ async function pBike(r, E) {
   const top = `<h2>Ride back to your car</h2><p class="mute">Leave the bike at your take-out. After the float, ride it back to the put-in.</p><label for="bout">Ride from (take-out)</label><select id="bout" data-pick="1">${opt(b)}</select><label for="bin">Ride to (put-in)</label><select id="bin" data-pick="0">${opt(a)}</select>`;
   if (!ok) { E.innerHTML = top + `<div class="warn">The take-out has to be downstream of the put-in. Mile numbers go up as you head downstream.</div>`; return; }
   const show = res => { const x = res.r[bikeSel] || res.r[0], w = x.ll, pick = [.25, .5, .75].map(t => w[Math.round(t * (w.length - 1))].join(",")).join("|");
-    E.innerHTML = `${top}<div class="opts">${res.r.map((y, i) => `<button data-bike="${i}" aria-pressed="${y === x}"><b>${y.why}</b><span>${y.mi} mi, ${y.up.toLocaleString()} ft up, ${dur(y.hrs)}</span></button>`).join("")}</div>
+    E.innerHTML = `${top}<div class="opts">${res.r.map((y, i) => `<button data-bike="${i}" aria-pressed="${y === x}"><b>${y.why}</b><span>${y.mi} mi, ${y.up.toLocaleString()} ft up, ${dur(y.hrs)}${y.busy >= .3 ? `, ${y.busy} mi on highway` : ""}</span></button>`).join("")}</div>
     <div class="facts"><div><b>${x.mi}</b><span>road miles</span></div><div><b>${dur(x.hrs)}</b><span>easy riding pace</span></div><div><b>${x.up.toLocaleString()} ft</b><span>of climbing</span></div></div>${hills(x)}
     <div class="map" id="bmap"></div><div class="two"><button class="btn" data-act="ride">${bikeWatch != null ? "Stop following" : "Follow my ride"}</button><a class="btn alt" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&origin=${b.ll.join(",")}&destination=${a.ll.join(",")}&waypoints=${encodeURIComponent(pick)}&travelmode=bicycling">Google Maps</a></div><p id="rideinfo" class="st na" hidden></p>
-    <h2>What the ride is like</h2><ul class="ride"><li>Steepest stretch is about ${x.max}%${x.walk >= .1 ? `. Expect to push the bike for around ${x.walk} mi` : ""}.</li><li>${x.busy >= .1 ? `<b>${x.busy} mi on a main highway.</b> Wear bright colors and use lights.` : "No main highways."}</li><li>${x.loose >= .1 ? `${x.loose} mi of gravel or dirt.` : "No gravel shown on the map."}${x.unk >= .1 ? ` Another ${x.unk} mi doesn't say, so plan on some gravel.` : ""}</li>${x.ford ? `<li><b>Crosses a ford or low-water crossing.</b> Don't ride through moving water.</li>` : ""}</ul>
+    <h2>What the ride is like</h2><ul class="ride"><li>Steepest stretch is about ${x.max}%${x.walk >= .1 ? `. Expect to push the bike for around ${x.walk} mi` : ""}.</li><li>${x.busy >= .1 ? `<b>${x.busy} mi on a main highway.</b> Wear bright colors and use lights.` : "No main highways."}</li><li>${x.loose >= .1 ? `${x.loose} mi of gravel or dirt.` : "No gravel shown on the map."}${x.unk >= .1 ? ` Another ${x.unk} mi doesn't say, so plan on some gravel.` : ""}</li>${x.foot >= .1 ? `<li><b>${x.foot} mi may be closed to bikes</b> or private. Walk the bike or find another way around.</li>` : ""}${x.ford ? `<li><b>Crosses a ford or low-water crossing.</b> Don't ride through moving water.</li>` : ""}</ul>
     <div class="note">Nobody has ridden this for the app yet. It's picked from map and elevation data, so check for private roads, dogs and closed bridges before you count on it.</div><p class="small mute">Compares up to four routes by hills, surface and highway traffic. Saved on this phone for when you have no signal. Routes by <a href="https://brouter.de" target="_blank" rel="noopener">BRouter</a>, roads from OpenStreetMap.</p>`;
     const m = mkMap("bmap"); res.r.forEach(y => { if (y !== x) line(m, y.ll, {color: "#8a7aa0", weight: 4, opacity: .6}); }); line(m, r.line, {color: "#2b8cbe", weight: 3}); const g = line(m, x.ll, {color: "#6b3fa0", weight: 6});
     for (const [p, t] of [[b, "Take-out: start riding"], [a, "Put-in: your car"]]) L.circleMarker(p.ll, {radius: 10, color: "#fff", weight: 2, fillColor: "#f4b942", fillOpacity: 1}).addTo(m).bindPopup(`<b>${t}</b><br>${esc(p.name)}`);
     m.fitBounds(g.getBounds(), {padding: [24, 24]}); bm = {m, x, dot: null}; };
   const sv = store.get(bikeKey(r, a, b), null); if (sv) { show(sv); if (Date.now() - sv.at < 60 * 864e5) return; }
-  else E.innerHTML = top + `<p class="st na" style="margin-top:18px">Comparing roads and hills. This takes a few seconds…</p>`;
+  else E.innerHTML = top + `<p class="st na" style="margin-top:18px">Comparing roads and hills. This takes about 10 seconds…</p>`;
   try { const res = await findBike(r, a, b); if (here_() && planOf(r).a === a && planOf(r).b === b) show(res); }
   catch { if (!sv && here_()) { const o = bikeFor(r, a, b); E.innerHTML = top + `<div class="note"><b>Couldn't check the hills right now.</b> That needs a signal. ${o ? `Here's the basic route: ${o.mi} mi by road, without hill info.` : ""}</div><button class="btn" data-act="bike">Try again</button>${o ? `<div class="map" id="bmap"></div>` : ""}`; if (o) { const m = mkMap("bmap"), g = line(m, o.line, {color: "#6b3fa0", weight: 6}); m.fitBounds(g.getBounds(), {padding: [24, 24]}); } } }
 }
