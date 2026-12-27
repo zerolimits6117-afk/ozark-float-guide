@@ -176,16 +176,39 @@ async function findBike(r, a, b) {
 
 /* ---------- views ---------- */
 let route = "rivers", filter = "all", part = "plan", here = null;
+// Distances are measured from wherever this phone is, never from a fixed town. The spot stays on the phone, rounded to about half a mile.
+let near = PREVIEW ? null : store.get("near", null), nearBusy = false;
+const closest = r => near && r.pts.filter(canUse).map(p => ({p, d: hav(near.ll, p.ll)})).sort((a, b) => a.d - b.d)[0];
+const miles = d => d < 1 ? "Less than 1 mi" : `${Math.round(d).toLocaleString()} mi`;
+const awayText = r => { const c = closest(r); return c ? `${miles(c.d)} from you in a straight line, to ${esc(c.p.name)}` : esc(r.where); };
+const nearText = () => nearBusy ? "Finding your location…" : !near ? "See how far each river is from you" : Date.now() - near.t < 36e5 ? "Distances are from where you are now" : `Distances are from where you were ${ago((Date.now() - near.t) / 36e5)}`;
+const nearBar = () => PREVIEW ? "" : `<div class="fresh loc"><span id="near">${nearText()}</span><button data-act="locate">${near ? "Update" : "Use my location"}</button></div>`;
+function paintNear() {
+  if (route === "rivers") return render(true);
+  const e = document.getElementById("away"); if (e) e.innerHTML = awayText(R[route]);
+}
+// asked = the person tapped for it, so tell them if it fails. Otherwise it's a quiet refresh.
+async function findNear(asked) {
+  if (PREVIEW) { if (asked) toast("Your location works in the app on your phone, not in this preview."); return false; }
+  if (nearBusy) return false;
+  if (!navigator.geolocation) { if (asked) noGPS(); return false; }
+  nearBusy = true; const label = document.getElementById("near"); if (label) label.textContent = nearText();
+  const got = await new Promise(ok => navigator.geolocation.getCurrentPosition(p => ok(p), e => ok({err: e.code}), {timeout: 20000, maximumAge: asked ? 0 : 300000}));
+  nearBusy = false;
+  if (got.coords) { near = {ll: [+got.coords.latitude.toFixed(2), +got.coords.longitude.toFixed(2)], t: Date.now()}; store.set("near", near); }
+  else if (asked) toast(got.err === 1 ? "Location is turned off for this app. Allow it in your phone's settings, then try again." : "Couldn't find your location. Try again in a minute.");
+  paintNear(); return !!got.coords;
+}
 const HERO = `<svg viewBox="0 0 420 118" aria-hidden="true"><path d="M0 60V24l34-9 30 7 24-15 40 11 22-6 26 14 18 1v33zM420 58V16l-28-9-32 12-26-6-30 17-20 2v26z" fill="#d8bd88"/><path d="M0 60V38l60 4 70-7 64 8v17zM420 58V34l-54 6-60-4-22 6v16z" fill="#a98a56"/><path d="M0 20l10-12 9 11 11-13 12 15 10-9 9 11 12-14 9 11 13-10 14 14 12-9 12 13 14-8 10 12-24-8-55-9-60 7zM420 13l-11-12-10 11-13-12-12 16-13-9-12 14-15-10-12 14-15-4-12 12 30-13 26 6 32-12z" fill="#2c7a5a"/><path d="M0 56h420v62H0z" fill="#1c7285"/><path d="M0 74c40-9 70 9 110 0s70 9 110 0 70 9 110 0 60 6 90 0v44H0z" fill="#155d6e"/><path d="M0 97c40-8 70 8 110 0s70 8 110 0 70 8 110 0 60 6 90 0v21H0z" fill="#f4f1e8" opacity=".09"/><path d="M168 80c14 13 76 13 92 0-20 5-72 5-92 0z" fill="#f4b942"/><circle cx="213" cy="58" r="6" fill="#f6d9b8"/><path d="M206 66h14l4 14h-22z" fill="#c8412b"/><path d="M186 88l54-26" stroke="#f6f1e2" stroke-width="3" stroke-linecap="round"/><path d="M181 91l9-7 2 4zM236 62l9-6 1 5z" fill="#f6f1e2" stroke="#f6f1e2" stroke-width="3" stroke-linejoin="round"/></svg>`;
 function vRivers() {
   const ord = {good: 0, low: 1, na: 2, high: 3};
-  let L_ = DATA.rivers.map(r => { const gid = r.gauges[0][0]; return {r, gid, t: rating(gid), v: reading(gid), o: odds(gid, W), d: here ? Math.min(...r.pts.filter(canUse).map(p => hav(here, p.ll))) : null}; });
-  if (filter === "home") L_ = L_.filter(x => x.r.far <= 100); else if (filter === "good") L_ = L_.filter(x => x.t.cls === "good"); else if (/^(MO|AR|OK)$/.test(filter)) L_ = L_.filter(x => x.r.state === filter);
-  L_.sort((a, b) => filter === "near" && here ? a.d - b.d : ord[a.t.cls] - ord[b.t.cls] || (b.o ?? 0) - (a.o ?? 0));
-  const F = [["all", "All " + DATA.rivers.length], ["home", "Within 100 mi"], ["good", "Floatable now"], ["near", "Near me"], ["MO", "Missouri"], ["AR", "Arkansas"], ["OK", "Oklahoma"]];
-  V.innerHTML = `<header class="hero"><h1>Ozark Float Guide</h1>${HERO}</header>${fresh()}
+  let L_ = DATA.rivers.map(r => { const gid = r.gauges[0][0]; return {r, gid, t: rating(gid), v: reading(gid), o: odds(gid, W), d: closest(r)?.d}; });
+  if (filter === "home") L_ = L_.filter(x => x.d <= 100); else if (filter === "good") L_ = L_.filter(x => x.t.cls === "good"); else if (/^(MO|AR|OK)$/.test(filter)) L_ = L_.filter(x => x.r.state === filter);
+  L_.sort((a, b) => filter === "near" && near ? a.d - b.d : ord[a.t.cls] - ord[b.t.cls] || (b.o ?? 0) - (a.o ?? 0));
+  const F = [["all", "All " + DATA.rivers.length], ["near", "Nearest first"], ["home", "Within 100 mi of me"], ["good", "Floatable now"], ["MO", "Missouri"], ["AR", "Arkansas"], ["OK", "Oklahoma"]];
+  V.innerHTML = `<header class="hero"><h1>Ozark Float Guide</h1>${HERO}</header>${fresh()}${nearBar()}
   <div class="chips">${F.map(([k, t]) => `<button data-filter="${k}" aria-pressed="${filter === k}">${t}</button>`).join("")}</div>
-  ${L_.map(({r, t, v, o, d}) => `<a class="rv" href="#${r.id}"><div><h3>${esc(r.name)}</h3><div class="st ${t.cls}">${t.text}</div><div class="small mute">${d != null ? Math.round(d) + " mi away in a straight line" : esc(r.drive)}${o != null ? `. This week: floatable ${o}% of days in past years` : ""}</div></div><div class="n"><b>${v?.cfs != null ? fmt(v.cfs) : "–"}</b><span class="small mute">cfs</span></div></a>`).join("") || `<p class="pad mute">No rivers match right now. Water levels may be low, or the readings may be too old to judge. Tap Refresh, or choose All ${DATA.rivers.length}.</p>`}`;
+  ${L_.map(({r, t, v, o, d}) => `<a class="rv" href="#${r.id}"><div><h3>${esc(r.name)}</h3><div class="st ${t.cls}">${t.text}</div><div class="small mute">${d != null ? miles(d) + " from you in a straight line" : esc(r.where)}${o != null ? `. This week: floatable ${o}% of days in past years` : ""}</div></div><div class="n"><b>${v?.cfs != null ? fmt(v.cfs) : "–"}</b><span class="small mute">cfs</span></div></a>`).join("") || `<p class="pad mute">${filter === "home" ? `No rivers in this guide are within 100 miles of you. Choose Nearest first to see the closest ones.` : `No rivers match right now. Water levels may be low, or the readings may be too old to judge. Tap Refresh, or choose All ${DATA.rivers.length}.`}</p>`}`;
 }
 function gaugeBox(gid) {
   const g = DATA.gauges[gid], v = reading(gid), t = rating(gid), h = DATA.hist[gid];
@@ -199,7 +222,7 @@ function gaugeBox(gid) {
 }
 function vRiver(r) {
   const T = [["plan", "Plan"], ["bike", "Bike route"], ["points", "Access"], ["weather", "Weather"], ["weeks", "Best months"], ["fish", "Fishing"]];
-  V.innerHTML = `<header class="rh"><a class="back" href="#rivers">‹ All rivers</a><h1>${esc(r.name)}</h1><p>${esc(r.blurb)}</p><p class="small">${esc(r.drive)}</p></header>
+  V.innerHTML = `<header class="rh"><a class="back" href="#rivers">‹ All rivers</a><h1>${esc(r.name)}</h1><p>${esc(r.blurb)}</p><p class="small" id="away">${awayText(r)}</p></header>
   ${r.gauges.length > 1 ? gaugeBox(gaugeFor(r, planOf(r).a.mi)) : gaugeBox(r.gauges[0][0])}
   <div class="pad small mute"><p>${esc(r.gnote)}${r.approx ? " Mile numbers on this river are estimates." : ""}</p></div>
   <div class="pad"><button class="btn bk" data-act="bike"><svg viewBox="0 0 32 20" aria-hidden="true"><circle cx="7" cy="13" r="5.5"/><circle cx="25" cy="13" r="5.5"/><path d="M7 13l5-8h9l4 8M12 5l4 8h-9M16 13l5-8M10 3h4M20 2h4"/></svg>Bike route</button></div>
@@ -375,7 +398,7 @@ V.addEventListener("change", e => { const t = e.target;
   if (t.dataset.note) { log[+t.dataset.note].note = t.value; store.set("log", log); toast("Note saved"); }
 });
 V.addEventListener("click", async e => { const b = e.target.closest("button"); if (!b) return; const d = b.dataset, r = R[route];
-  if (d.filter) { filter = d.filter; if (filter === "near" && !here) { try { await fixOnce(); } catch { filter = "all"; noGPS(); } } render(true); }
+  if (d.filter) { if (/^(near|home)$/.test(d.filter) && !near && !await findNear(true)) return; filter = d.filter; if (route === "rivers") render(true); }
   if (d.part) { part = d.part; render(true); }
   if (d.set) { setPlan(r, +d.set, +d.i); toast(d.set === "0" ? "Put-in set" : "Take-out set"); render(true); }
   if (d.open) { const x = saved[+d.open]; plans[x.r] = [x.a, x.b]; store.set("plans", plans); location.hash = x.r; }
@@ -385,6 +408,7 @@ V.addEventListener("click", async e => { const b = e.target.closest("button"); i
     bike: () => { part = "bike"; bikeSel = 0; render(true); document.querySelector(".jump").scrollIntoView(); },
     ride: () => { if (bikeWatch != null) { stopRide(); b.textContent = "Follow my ride"; return; } if (!navigator.geolocation) return noGPS(); b.textContent = "Stop following"; bikeWatch = navigator.geolocation.watchPosition(onRide, () => { noGPS(); stopRide(); b.textContent = "Follow my ride"; }, {enableHighAccuracy: true, maximumAge: 4000, timeout: 30000}); },
     refresh: () => loadLevels(true),
+    locate: () => findNear(true),
     ready: () => { if (trip) return toast("Finish your current float first."); const p = planOf(r); ready = {r: r.id, a: p.a.i, b: p.b.i}; store.set("ready", ready); location.hash = "float"; },
     save: () => { const p = planOf(r); if (saved.some(x => x.r === r.id && x.a === p.a.i && x.b === p.b.i)) return toast("Already saved in My trips"); saved.unshift({r: r.id, a: p.a.i, b: p.b.i}); toast(store.set("saved", saved) ? "Saved to My trips" : "Couldn't save on this device"); },
     share: sharePlan,
@@ -398,6 +422,9 @@ V.addEventListener("click", async e => { const b = e.target.closest("button"); i
 });
 render();
 if (trip) startGPS();
+// Once someone has turned distances on, keep them current as they travel.
+const relocate = () => { if (near && !trip && document.visibilityState === "visible" && Date.now() - near.t > 10 * 60000) findNear(false); };
+relocate(); document.addEventListener("visibilitychange", relocate);
 loadLevels(); setInterval(() => { if (document.visibilityState === "visible") loadLevels(); }, 15 * 60000);
 // Get new versions by itself: check on open and whenever the app comes back to the front, then reload once.
 if ("serviceWorker" in navigator && !PREVIEW && (location.protocol === "https:" || location.hostname === "localhost")) {

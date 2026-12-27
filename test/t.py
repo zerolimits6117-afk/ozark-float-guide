@@ -36,6 +36,19 @@ with sync_playwright() as p:
     w=g.evaluate('document.documentElement.scrollWidth');
     if w>390:err.append(f'{n} wide {w}')
   g.goto(U);g.wait_for_timeout(700);S('1home');wide('home')
+  # distances follow the phone, wherever it is
+  first=lambda:g.inner_text('.rv h3')+' / '+g.inner_text('.rv .small')
+  assert 'straight line' not in g.inner_text('#view') and 'Eagle Rock' not in g.content()
+  for city,la,lo in(('St. Louis',38.63,-90.2),('Tulsa',36.15,-95.99),('Denver',39.74,-104.99)):
+    c.set_geolocation({'latitude':la,'longitude':lo,'accuracy':50});g.click('[data-act=locate]');g.wait_for_timeout(300);g.click('[data-filter=near]');g.wait_for_timeout(100);print(city,'nearest:',first())
+    if city=='St. Louis':S('1near');wide('near')
+    g.click('[data-filter=home]');g.wait_for_timeout(100);print('  within 100:',g.locator('.rv').count());g.click('[data-filter=all]')
+  g.goto(U+'#elk');g.wait_for_timeout(200);print(g.inner_text('#away'));S('1away')
+  c.set_geolocation({'latitude':36.568,'longitude':-94.425,'accuracy':8})
+  # comes back later from somewhere else: updates with no tap
+  g.evaluate("localStorage.setItem('ofg.near',JSON.stringify({ll:[39.74,-104.99],t:Date.now()-864e5}))");g.goto(U);g.reload();g.wait_for_timeout(500);print(g.inner_text('#near'),json.loads(g.evaluate("localStorage.getItem('ofg.near')"))['ll'])
+  # says no to location
+  n=b.new_context(viewport={'width':390,'height':800});n.route(re.compile('waterdata|weather'),lambda r:r.abort());q=n.new_page();q.on('pageerror',lambda e:err.append(str(e)));q.goto(U);q.click('[data-filter=near]');q.wait_for_timeout(400);print('denied:',q.inner_text('#toast'),'|',q.locator('.rv').count(),'rivers |',q.inner_text('#near'));n.close()
   bad=g.evaluate('''()=>DATA.rivers.map(r=>r.id+": "+r.anchors.length+"/"+r.pts.length+" "+(r.cum.at(-1)).toFixed(0)+"mi line vs "+(r.pts.at(-1).mi-r.pts[0].mi).toFixed(0)+" dropped "+r.pts.filter(p=>!r.anchors.some(a=>a.i===p.i)).map(p=>p.mi))''');print('\n'.join(bad))
   for r in g.evaluate('DATA.rivers.map(r=>r.id)'):
     g.goto(U+'#'+r);g.wait_for_selector('#part')

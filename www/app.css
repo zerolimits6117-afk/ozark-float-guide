@@ -24,6 +24,7 @@ button,select,input{font:inherit;color:inherit}
 .hero svg{display:block;width:calc(100% + 32px);margin:6px -16px 0}
 .fresh{font-size:14.5px;background:light-dark(#e9e3d2,#17363f);padding:9px 16px;display:flex;gap:12px;align-items:center;justify-content:space-between}
 .fresh button{border:0;background:none;font-weight:700;text-decoration:underline;min-height:36px;flex:none;padding:0 4px;cursor:pointer}
+.fresh.loc{border-top:1px solid var(--line)}
 .chips{display:flex;gap:8px;overflow-x:auto;padding:14px 16px 4px;scrollbar-width:none}
 .chips button{flex:none;border:1.5px solid var(--line);background:none;border-radius:99px;min-height:44px;padding:0 16px;font-weight:600;cursor:pointer}
 .chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
