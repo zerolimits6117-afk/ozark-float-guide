@@ -1,5 +1,7 @@
 [build]
   publish = "www"
+  # Gives every release its own version, so installed phones always notice the update.
+  command = "sed -i \"s/^const V = .*/const V = 'ofg-${COMMIT_REF:-manual}';/\" www/sw.js && grep -q \"^const V = 'ofg-\" www/sw.js"
 
 [[headers]]
   for = "/sw.js"

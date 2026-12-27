@@ -51,12 +51,14 @@ const gaugeFor = (r, mi) => (r.gauges.find(g => mi >= g[1] && mi < g[2]) || r.ga
 const STALE = 12;
 function rating(gid) {
   const g = DATA.gauges[gid], v = reading(gid);
+  if (g.dam) return {cls: "na", text: "Dam controlled, check releases"};
+  if (g.none) return {cls: "na", text: g.id === "nogauge-missouri" ? "Big river, experts only" : "No gauge, ask locally"};
   if (!v || v.cfs == null) return {cls: "na", text: "No reading"};
   if (ageH(v) > STALE) return {cls: "na", text: "Old reading, check first"};
   if (g.floodFt && v.ft != null && v.ft >= g.floodFt) return {cls: "high", text: "Flood stage, stay off"};
   if (v.cfs > g.hi) return {cls: "high", text: "Too high, stay off"};
   if (v.cfs < g.lo) return {cls: "low", text: "Low, expect dragging"};
-  return {cls: "good", text: "Floatable level"};
+  return {cls: "good", text: g.est ? "Probably floatable" : "Floatable level"};
 }
 const FIELD = {"00060": "cfs", "00065": "ft", "00010": "tc"};
 function put(o, id, code, val, time) {
@@ -81,7 +83,7 @@ async function fromOld(ids) {
 }
 async function loadLevels(say) {
   if (netState === "busy") return; netState = "busy"; paintFresh();
-  const ids = Object.keys(DATA.gauges); let o = null;
+  const ids = Object.keys(DATA.gauges).filter(i => /^\d+$/.test(i)); let o = null;
   for (const f of [fromNew, fromOld]) { try { const x = await f(ids); if (Object.values(x).some(v => v.cfs != null)) { o = x; break; } } catch (e) { console.warn("levels:", f.name, String(e)); } }
   if (o) { for (const k in o) delete o[k]._t; LV = {got: Date.now(), g: {...LV.g, ...o}}; store.set("levels", LV); netState = "ok"; if (say) toast("Water levels updated"); if (!/^(float|trips|safety|map)$/.test(route)) render(true); }
   else { netState = "fail"; if (say) toast(navigator.onLine ? "USGS didn't answer. Showing the last saved levels." : "You're offline. Showing the last saved levels."); }
@@ -178,15 +180,18 @@ const HERO = `<svg viewBox="0 0 420 118" aria-hidden="true"><path d="M0 60V24l34
 function vRivers() {
   const ord = {good: 0, low: 1, na: 2, high: 3};
   let L_ = DATA.rivers.map(r => { const gid = r.gauges[0][0]; return {r, gid, t: rating(gid), v: reading(gid), o: odds(gid, W), d: here ? Math.min(...r.pts.filter(canUse).map(p => hav(here, p.ll))) : null}; });
-  if (filter === "good") L_ = L_.filter(x => x.t.cls === "good"); else if (/^(MO|AR|OK)$/.test(filter)) L_ = L_.filter(x => x.r.state === filter);
+  if (filter === "home") L_ = L_.filter(x => x.r.far <= 100); else if (filter === "good") L_ = L_.filter(x => x.t.cls === "good"); else if (/^(MO|AR|OK)$/.test(filter)) L_ = L_.filter(x => x.r.state === filter);
   L_.sort((a, b) => filter === "near" && here ? a.d - b.d : ord[a.t.cls] - ord[b.t.cls] || (b.o ?? 0) - (a.o ?? 0));
-  const F = [["all", "All 13"], ["good", "Floatable now"], ["near", "Near me"], ["MO", "Missouri"], ["AR", "Arkansas"], ["OK", "Oklahoma"]];
+  const F = [["all", "All " + DATA.rivers.length], ["home", "Within 100 mi"], ["good", "Floatable now"], ["near", "Near me"], ["MO", "Missouri"], ["AR", "Arkansas"], ["OK", "Oklahoma"]];
   V.innerHTML = `<header class="hero"><h1>Ozark Float Guide</h1>${HERO}</header>${fresh()}
   <div class="chips">${F.map(([k, t]) => `<button data-filter="${k}" aria-pressed="${filter === k}">${t}</button>`).join("")}</div>
-  ${L_.map(({r, t, v, o, d}) => `<a class="rv" href="#${r.id}"><div><h3>${esc(r.name)}</h3><div class="st ${t.cls}">${t.text}</div><div class="small mute">${d != null ? Math.round(d) + " mi away in a straight line" : esc(r.drive)}${o != null ? `. This week: floatable ${o}% of days in past years` : ""}</div></div><div class="n"><b>${v?.cfs != null ? fmt(v.cfs) : "–"}</b><span class="small mute">cfs</span></div></a>`).join("") || `<p class="pad mute">No rivers match right now. Water levels may be low, or the readings may be too old to judge. Tap Refresh, or choose All 13.</p>`}`;
+  ${L_.map(({r, t, v, o, d}) => `<a class="rv" href="#${r.id}"><div><h3>${esc(r.name)}</h3><div class="st ${t.cls}">${t.text}</div><div class="small mute">${d != null ? Math.round(d) + " mi away in a straight line" : esc(r.drive)}${o != null ? `. This week: floatable ${o}% of days in past years` : ""}</div></div><div class="n"><b>${v?.cfs != null ? fmt(v.cfs) : "–"}</b><span class="small mute">cfs</span></div></a>`).join("") || `<p class="pad mute">No rivers match right now. Water levels may be low, or the readings may be too old to judge. Tap Refresh, or choose All ${DATA.rivers.length}.</p>`}`;
 }
 function gaugeBox(gid) {
-  const g = DATA.gauges[gid], v = reading(gid), t = rating(gid), h = DATA.hist[gid]; if (!v) return "";
+  const g = DATA.gauges[gid], v = reading(gid), t = rating(gid), h = DATA.hist[gid];
+  if (g.dam) return `<div class="gauge"><div class="small mute">${esc(g.name)}</div><div class="st na" style="margin-top:8px">${t.text}</div><p class="small">Water can rise fast with no rain. Check the day's schedule before you launch, and keep in mind it can change without notice.</p><div class="pb"><a target="_blank" rel="noopener" href="${esc(g.url)}">Release schedule</a><a href="tel:${esc(g.tel)}">Call ${esc(g.tel)}</a></div></div>`;
+  if (g.none) return `<div class="gauge"><div class="small mute">${esc(g.name)}</div><div class="st na" style="margin-top:8px">${t.text}</div><p class="small">${esc(g.why)}</p></div>`;
+  if (!v) return "";
   const c = v.cfs, x = c == null ? null : c < g.lo ? 25 * c / g.lo : c <= g.hi ? 25 + 50 * Math.log(c / g.lo) / Math.log(g.hi / g.lo) : Math.min(98, 75 + 12 * Math.log2(c / g.hi) + 3);
   return `<div class="gauge"><div class="small mute">${esc(g.name)}</div><div class="big">${c != null ? fmt(c) : "–"} <small>cfs</small>${v.ft != null ? ` <small class="mute">${v.ft.toFixed(2)} ft</small>` : ""}</div>
   <div class="st ${t.cls}" style="margin-top:8px">${t.text}</div>${x != null ? `<div class="scale"><i style="left:${Math.max(2, x)}%"></i></div><div class="scl"><span>Too low</span><span>${fmt(g.lo)} to ${fmt(g.hi)} cfs</span><span>Too high</span></div>` : ""}
@@ -211,7 +216,7 @@ function pPlan(r, E) {
   ${hz.length ? `<div class="warn"><b>${hz.length === 1 ? "1 spot" : hz.length + " spots"} to watch on this float</b><ul>${hz.map(p => `<li>Mile ${p.mi}: ${esc(p.name)}. ${esc(p.note)}</li>`).join("")}</ul></div>` : ""}
   <button class="btn sand" data-act="ready">Use this float on the water</button>
   <div class="two"><button class="btn alt" data-act="save">Save trip</button><button class="btn alt" data-act="share">Share plan</button></div>
-  <div class="map" id="rmap"></div><p class="small mute">Gold is your float.${bk ? ` The purple dashes are the bike ride back to the put-in, ${bk.hrs ? `about ${dur(bk.hrs)} with ${bk.up.toLocaleString()} ft of climbing` : `about ${dur(bk.mi / 10)} at 10 mph`}${bk.sum ? " and pieced together, so a shorter road may exist" : ""}. Many of these roads are gravel with no shoulder.` : ""} Access spots can be off by a few hundred yards.</p>
+  <div class="map" id="rmap"></div><p class="small mute">Gold is your float.${bk ? ` The purple dashes are the bike ride back to the put-in, ${bk.hrs ? `about ${dur(bk.hrs)} with ${bk.up.toLocaleString()} ft of climbing` : `about ${dur(bk.mi / 10)} at 10 mph`}${bk.sum ? " and pieced together, so a shorter road may exist" : ""}. Many of these roads are gravel with no shoulder.` : ""} Access spots can be off by a few hundred yards. Pins marked as estimated can be off by a mile or more, so check a map before you drive.</p>
   <div class="two"><a class="btn" target="_blank" rel="noopener" href="${gmap(a)}">Drive to put-in</a><a class="btn" target="_blank" rel="noopener" href="${gmap(b)}">Drive to take-out</a></div>` : `<div class="warn">Pick a take-out downstream of your put-in. Mile numbers go up as you head downstream.</div>`}`;
   E.querySelector("#pace").value = String(pace);
   if (ok) { const m = mkMap("rmap"); line(m, r.line, {color: "#2b8cbe", weight: 4}); const f = floatLine(r, a, b); line(m, f, {color: "#0a3440", weight: 11, opacity: .4}); const g = line(m, f, {color: "#f4b942", weight: 7}); if (bk) line(m, bk.line, {color: "#6b3fa0", weight: 4, dashArray: "8 7"}); dots(m, r, a, b); m.fitBounds(g.getBounds(), {padding: [26, 26]}); }
@@ -262,6 +267,7 @@ async function pWeather(r, E) {
 }
 function pWeeks(r, E) {
   const gid = gaugeFor(r, planOf(r).a.mi), g = DATA.gauges[gid], m = MONTHS.map((n, i) => [n, monthOdds(gid, i)]), best = m.filter(x => x[1] >= 70).map(x => x[0]);
+  if (!DATA.hist[gid]) { E.innerHTML = g.none ? `<h2>No month chart</h2><p class="mute">${esc(g.why)}</p>` : g.dam ? `<h2>Depends on the dam</h2><p class="mute">Rain and season matter less here than power releases from ${esc(g.short)}. Check the release schedule for the day you want to go.</p>` : `<h2>No month chart yet</h2><p class="mute">This river is new to the guide and its past water levels haven't been added. Go by the live reading above and the notes for this river.</p>`; return; }
   E.innerHTML = `<h2>${best.length ? `Best bets: ${best.length === 12 ? "any month" : best.join(", ")}` : "Floats mostly after rain"}</h2><p class="mute">Share of days the ${esc(g.short)} gauge sat in the floatable range.</p>${m.map(([n, o], i) => `<div class="wk${i === now.getMonth() ? " now" : ""}"><span>${n}</span><i><u style="width:${o ?? 0}%"></u></i><b>${o == null ? "–" : o + "%"}</b></div>`).join("")}<p class="small mute">From USGS daily flows, December 2023 to November 2026. This looks at water level only, not weather.</p>`;
 }
 const SEASON = ["Cold water. Bass hold in deep, slow pools. Fish small baits slowly at midday.", "Still cold. The first warm spells wake fish up near deep cover.", "Water warms into the 50s. Bass move toward the heads of pools.", "Prime time, with active fish and rising water.", "Spawn. Bass guard beds in calm water, so release them quickly.", "Excellent. Try topwater early and late.", "Hot and low. Fish shade and riffle heads early and late.", "Lowest water of the year. Wade the deeper runs.", "Nights cool off and fish feed harder.", "Some of the year's best fishing if rain brings the water up.", "Fish slide toward winter pools. Warm afternoons are best.", "Cold and slow. Take short trips on sunny days and dress for a swim."];
@@ -270,10 +276,10 @@ function pFish(r, E) {
 }
 function vMap() {
   V.innerHTML = `<div id="amap" class="map" style="margin:0;height:calc(100dvh - var(--tab))"></div>`; V.style.paddingBottom = "0";
-  const m = mkMap("amap"), all = L.featureGroup().addTo(m), spots = L.layerGroup();
+  const m = mkMap("amap"), all = L.featureGroup().addTo(m), spots = L.layerGroup(), names = L.layerGroup(), showNames = () => m.getZoom() >= 9 ? names.addTo(m) : names.remove(); m.on("zoomend", showNames);
   for (const r of DATA.rivers) { const c = {good: "#1f9a63", low: "#d9901a", high: "#c8412b", na: "#2b7fa3"}[rating(r.gauges[0][0]).cls];
     L.polyline(r.line, {color: c, weight: 6}).addTo(all).bindPopup(`<b>${esc(r.name)}</b><br>${rating(r.gauges[0][0]).text}<a class="btn" href="#${r.id}">Open river</a>`);
-    L.marker(r.line[r.line.length >> 1], {icon: L.divIcon({className: "nm", iconSize: null, html: `<span>${esc(r.name.replace(/ (River|Creek|National River|of the White)$/, "").replace(" National", ""))}</span>`})}).addTo(m).on("click", () => { location.hash = r.id; });
+    L.marker(r.line[r.line.length >> 1], {icon: L.divIcon({className: "nm", iconSize: null, html: `<span>${esc(r.name.replace(/ (River|Creek|National River|of the White)$/, "").replace(" National", ""))}</span>`})}).addTo(names).on("click", () => { location.hash = r.id; });
     for (const p of r.pts.filter(canUse)) L.circleMarker(p.ll, {radius: 5, color: "#fff", weight: 1.5, fillColor: COL[p.type], fillOpacity: 1}).addTo(spots).bindPopup(`<b>${esc(p.name)}</b><br>${esc(r.name)}, mile ${p.mi}<a class="btn" href="#${r.id}">Open river</a>`); }
   m.on("zoomend", () => m.getZoom() >= 11 ? spots.addTo(m) : spots.remove());
   m.fitBounds(all.getBounds(), {padding: [28, 28]});
