@@ -138,7 +138,7 @@ function vRivers() {
   if (filter === "good") L_ = L_.filter(x => x.t.cls === "good"); else if (/^(MO|AR|OK)$/.test(filter)) L_ = L_.filter(x => x.r.state === filter);
   L_.sort((a, b) => filter === "near" && here ? a.d - b.d : ord[a.t.cls] - ord[b.t.cls] || (b.o ?? 0) - (a.o ?? 0));
   const F = [["all", "All 13"], ["good", "Floatable now"], ["near", "Near me"], ["MO", "Missouri"], ["AR", "Arkansas"], ["OK", "Oklahoma"]];
-  V.innerHTML = `<header class="hero"><h1>Ozark Float Guide</h1><p>13 rivers within about 100 miles of Eagle Rock, Missouri</p>${HERO}</header>${fresh()}
+  V.innerHTML = `<header class="hero"><h1>Ozark Float Guide</h1>${HERO}</header>${fresh()}
   <div class="chips">${F.map(([k, t]) => `<button data-filter="${k}" aria-pressed="${filter === k}">${t}</button>`).join("")}</div>
   ${L_.map(({r, t, v, o, d}) => `<a class="rv" href="#${r.id}"><div><h3>${esc(r.name)}</h3><div class="st ${t.cls}">${t.text}</div><div class="small mute">${d != null ? Math.round(d) + " mi away in a straight line" : esc(r.drive)}${o != null ? `. This week: floatable ${o}% of days in past years` : ""}</div></div><div class="n"><b>${v?.cfs != null ? fmt(v.cfs) : "–"}</b><span class="small mute">cfs</span></div></a>`).join("") || `<p class="pad mute">No rivers match right now. Water levels may be low, or the readings may be too old to judge. Tap Refresh, or choose All 13.</p>`}`;
 }
