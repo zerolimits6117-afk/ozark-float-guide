@@ -316,5 +316,11 @@ V.addEventListener("click", async e => { const b = e.target.closest("button"); i
 render();
 if (trip) startGPS();
 loadLevels(); setInterval(() => { if (document.visibilityState === "visible") loadLevels(); }, 15 * 60000);
-if ("serviceWorker" in navigator && location.protocol === "https:" || location.hostname === "localhost") navigator.serviceWorker?.register("sw.js").catch(() => {});
+// Get new versions by itself: check on open and whenever the app comes back to the front, then reload once.
+if ("serviceWorker" in navigator && !PREVIEW && (location.protocol === "https:" || location.hostname === "localhost")) {
+  const had = !!navigator.serviceWorker.controller; let done = false, waiting = false;
+  const swap = () => { if (done) return; if (trip) { waiting = true; return; } done = true; location.reload(); }; // never during a float
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (had) swap(); });
+  navigator.serviceWorker.register("sw.js", {updateViaCache: "none"}).then(r => { const chk = () => { if (document.visibilityState === "visible") { r.update().catch(() => {}); if (waiting) swap(); } }; chk(); document.addEventListener("visibilitychange", chk); }).catch(() => {});
+}
 }
