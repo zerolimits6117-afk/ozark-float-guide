@@ -127,7 +127,7 @@ const RISK = /danger|portage|low-water|slab|\bdam\b|ledge|scout|walk boats/i;
 const risky = p => p.type === "hazard" || RISK.test(p.name + " " + p.note);
 const gmap = p => `https://www.google.com/maps/dir/?api=1&destination=${p.ll[0]},${p.ll[1]}`;
 function bikeFor(r, a, b) {
-  const sv = store.get(`bike2.${r.id}.${a.i}-${b.i}`, null)?.r[0]; if (sv) return {mi: sv.mi, line: sv.ll, up: sv.up, hrs: sv.hrs};
+  const sv = store.get(`bike2.${r.id}.${a.i}-${b.i}`, null)?.r[0]; if (sv) return {mi: sv.mi, line: sv.ll, up: sv.up, hrs: sv.hrs, x: sv};
   const B = DATA.bike[r.id] || {}, x = B[a.i + "-" + b.i]; if (x) return {mi: x[0], line: decode(x[1])};
   const s = r.pts.filter(canUse).map(p => p.i); let mi = 0, l = [];
   for (let k = s.indexOf(a.i); k < s.indexOf(b.i); k++) { const y = B[s[k] + "-" + s[k + 1]]; if (!y) return null; mi += y[0]; l = l.concat(decode(y[1])); }
@@ -239,16 +239,39 @@ function pPlan(r, E) {
   ${hz.length ? `<div class="warn"><b>${hz.length === 1 ? "1 spot" : hz.length + " spots"} to watch on this float</b><ul>${hz.map(p => `<li>Mile ${p.mi}: ${esc(p.name)}. ${esc(p.note)}</li>`).join("")}</ul></div>` : ""}
   <button class="btn sand" data-act="ready">Use this float on the water</button>
   <div class="two"><button class="btn alt" data-act="save">Save trip</button><button class="btn alt" data-act="share">Share plan</button></div>
-  <div class="map" id="rmap"></div><p class="small mute">Gold is your float.${bk ? ` The purple dashes are the bike ride back to the put-in, ${bk.hrs ? `about ${dur(bk.hrs)} with ${bk.up.toLocaleString()} ft of climbing` : `about ${dur(bk.mi / 10)} at 10 mph`}${bk.sum ? " and pieced together, so a shorter road may exist" : ""}. Many of these roads are gravel with no shoulder.` : ""} Access spots can be off by a few hundred yards. Pins marked as estimated can be off by a mile or more, so check a map before you drive.</p>
+  <div class="map" id="rmap"></div><p class="small mute">Gold is your float.${bk ? ` The ${bk.x ? "green, orange and red line is" : "gray dashes are"} the bike ride back to the put-in, ${bk.hrs ? `about ${dur(bk.hrs)} with ${bk.up.toLocaleString()} ft of climbing` : `about ${dur(bk.mi / 10)} at 10 mph`}${bk.sum ? " and pieced together, so a shorter road may exist" : ""}. ${bk.x ? "Green is easy or downhill, orange is a 4 to 8% climb and red is steeper than 8%, same as the hill graph." : "Its hill colors show up once the hills have been checked, which needs a signal."} Many of these roads are gravel with no shoulder.` : ""} Access spots can be off by a few hundred yards. Pins marked as estimated can be off by a mile or more, so check a map before you drive.</p>
   <div class="two"><a class="btn" target="_blank" rel="noopener" href="${gmap(a)}">Drive to put-in</a><a class="btn" target="_blank" rel="noopener" href="${gmap(b)}">Drive to take-out</a></div>` : `<div class="warn">Pick a take-out downstream of your put-in. Mile numbers go up as you head downstream.</div>`}`;
   E.querySelector("#pace").value = String(pace);
-  if (ok) { const m = mkMap("rmap"); line(m, r.line, {color: "#2b8cbe", weight: 4}); const f = floatLine(r, a, b); line(m, f, {color: "#0a3440", weight: 11, opacity: .4}); const g = line(m, f, {color: "#f4b942", weight: 7}); if (bk) line(m, bk.line, {color: "#6b3fa0", weight: 4, dashArray: "8 7"}); dots(m, r, a, b); m.fitBounds(g.getBounds(), {padding: [26, 26]}); }
+  if (ok) { const m = mkMap("rmap"); line(m, r.line, {color: "#2b8cbe", weight: 4}); const f = floatLine(r, a, b); line(m, f, {color: "#0a3440", weight: 11, opacity: .4}); const g = line(m, f, {color: "#f4b942", weight: 7}); if (bk) bikeLine(m, bk); dots(m, r, a, b); m.fitBounds(g.getBounds(), {padding: [26, 26]});
+    if (!bk?.x) hillsFor(r, a, b).then(() => { const p = planOf(r); if (part === "plan" && route === r.id && E.isConnected && p.a === a && p.b === b && bikeFor(r, a, b)?.x && !E.contains(document.activeElement)) render(true); }, () => {}); }
+}
+// Draws the ride in the hill graph's colors, or gray dashes until the hills are known.
+function bikeLine(m, bk) {
+  if (!bk.x) return line(m, bk.line, {color: "#4d5a5e", weight: 5, dashArray: "8 7"});
+  const g = line(m, bk.line, {color: "#14262b", weight: 9}); hillRuns(bk.x).forEach(s => line(m, s.pts, {color: s.c, weight: 5})); return g;
+}
+const hillJobs = {}; // one lookup per ride at a time; a failed one waits 5 minutes before the Plan tab tries again
+function hillsFor(r, a, b) {
+  const k = bikeKey(r, a, b), j = hillJobs[k]; if (j && (!j.bad || Date.now() - j.bad < 3e5)) return j.p;
+  const n = hillJobs[k] = {p: findBike(r, a, b)}; n.p.then(() => { delete hillJobs[k]; }, () => { n.bad = Date.now(); }); return n.p;
 }
 let bikeSel = 0, bikeWatch = null;
+const hillCol = g => g > .08 ? "#c8412b" : g > .04 ? "#e39a1f" : "#2f9e6b"; // shared by the hill graph and the map
+// Splits the route into stretches colored like the hill graph. x.g holds one grade per equal slice of the ride.
+function hillRuns(x) {
+  const w = x.ll, cum = [0]; for (let i = 1; i < w.length; i++) cum.push(cum[i - 1] + hav(w[i - 1], w[i]));
+  const st = cum.at(-1) / x.g.length, runs = []; let i = 1, cur = {c: hillCol(x.g[0]), pts: [w[0]]};
+  for (let k = 1; k <= x.g.length; k++) {
+    const c = k < x.g.length ? hillCol(x.g[k]) : null; if (c === cur.c) continue;
+    const d = k * st; while (i < w.length - 1 && cum[i] < d) cur.pts.push(w[i++]);
+    const t = c ? Math.min(1, (d - cum[i - 1]) / ((cum[i] - cum[i - 1]) || 1)) : 1, p = [0, 1].map(j => w[i - 1][j] + (w[i][j] - w[i - 1][j]) * t);
+    cur.pts.push(p); runs.push(cur); cur = {c, pts: [p]};
+  }
+  return runs;
+}
 function hills(x) {
   const W_ = 360, H_ = 120, lo = Math.min(...x.el), hi = Math.max(lo + 100, ...x.el), X = i => i / (x.el.length - 1) * W_, Y = v => H_ - 8 - (v - lo) / (hi - lo) * (H_ - 30);
-  const col = g => g > .08 ? "#c8412b" : g > .04 ? "#e39a1f" : "#2f9e6b";
-  return `<div class="hill"><svg viewBox="0 0 ${W_} ${H_}" preserveAspectRatio="none" role="img" aria-label="Hills from take-out to put-in, ${lo} to ${Math.max(...x.el)} feet">${x.g.map((g, i) => `<path d="M${X(i).toFixed(1)} ${H_}V${Y(x.el[i]).toFixed(1)}L${(X(i + 1) + .4).toFixed(1)} ${Y(x.el[i + 1]).toFixed(1)}V${H_}z" fill="${col(g)}"/>`).join("")}</svg></div><div class="scl"><span>Take-out, ${x.el[0].toLocaleString()} ft</span><span>Put-in, ${x.el.at(-1).toLocaleString()} ft</span></div><div class="key"><span><i style="background:#2f9e6b"></i>Easy or downhill</span><span><i style="background:#e39a1f"></i>Climb, 4 to 8%</span><span><i style="background:#c8412b"></i>Steep, over 8%</span></div>`;
+  return `<div class="hill"><svg viewBox="0 0 ${W_} ${H_}" preserveAspectRatio="none" role="img" aria-label="Hills from take-out to put-in, ${lo} to ${Math.max(...x.el)} feet">${x.g.map((g, i) => `<path d="M${X(i).toFixed(1)} ${H_}V${Y(x.el[i]).toFixed(1)}L${(X(i + 1) + .4).toFixed(1)} ${Y(x.el[i + 1]).toFixed(1)}V${H_}z" fill="${hillCol(g)}"/>`).join("")}</svg></div><div class="scl"><span>Take-out, ${x.el[0].toLocaleString()} ft</span><span>Put-in, ${x.el.at(-1).toLocaleString()} ft</span></div><div class="key"><span><i style="background:#2f9e6b"></i>Easy or downhill</span><span><i style="background:#e39a1f"></i>Climb, 4 to 8%</span><span><i style="background:#c8412b"></i>Steep, over 8%</span></div>`;
 }
 async function pBike(r, E) {
   const {a, b, ok} = planOf(r), here_ = () => part === "bike" && route === r.id && E.isConnected;
@@ -261,13 +284,14 @@ async function pBike(r, E) {
     <div class="map" id="bmap"></div><div class="two"><button class="btn" data-act="ride">${bikeWatch != null ? "Stop following" : "Follow my ride"}</button><a class="btn alt" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&origin=${b.ll.join(",")}&destination=${a.ll.join(",")}&waypoints=${encodeURIComponent(pick)}&travelmode=bicycling">Google Maps</a></div><p id="rideinfo" class="st na" hidden></p>
     <h2>What the ride is like</h2><ul class="ride"><li>Steepest stretch is about ${x.max}%${x.walk >= .1 ? `. Expect to push the bike for around ${x.walk} mi` : ""}.</li><li>${x.busy >= .1 ? `<b>${x.busy} mi on a main highway.</b> Wear bright colors and use lights.` : "No main highways."}</li><li>${x.loose >= .1 ? `${x.loose} mi of gravel or dirt.` : "No gravel shown on the map."}${x.unk >= .1 ? ` Another ${x.unk} mi doesn't say, so plan on some gravel.` : ""}</li>${x.foot >= .1 ? `<li><b>${x.foot} mi may be closed to bikes</b> or private. Walk the bike or find another way around.</li>` : ""}${x.ford ? `<li><b>Crosses a ford or low-water crossing.</b> Don't ride through moving water.</li>` : ""}</ul>
     <div class="note">Nobody has ridden this for the app yet. It's picked from map and elevation data, so check for private roads, dogs and closed bridges before you count on it.</div><p class="small mute">Compares up to four routes by hills, surface and highway traffic. Saved on this phone for when you have no signal. Routes by <a href="https://brouter.de" target="_blank" rel="noopener">BRouter</a>, roads from OpenStreetMap.</p>`;
-    const m = mkMap("bmap"); res.r.forEach(y => { if (y !== x) line(m, y.ll, {color: "#8a7aa0", weight: 4, opacity: .6}); }); line(m, r.line, {color: "#2b8cbe", weight: 3}); const g = line(m, x.ll, {color: "#6b3fa0", weight: 6});
+    const m = mkMap("bmap"); res.r.forEach(y => { if (y !== x) line(m, y.ll, {color: "#6d787b", weight: 4, opacity: .6}); }); line(m, r.line, {color: "#2b8cbe", weight: 3}); const g = line(m, x.ll, {color: "#14262b", weight: 10}); hillRuns(x).forEach(s => line(m, s.pts, {color: s.c, weight: 6}));
     for (const [p, t] of [[b, "Take-out: start riding"], [a, "Put-in: your car"]]) L.circleMarker(p.ll, {radius: 10, color: "#fff", weight: 2, fillColor: "#f4b942", fillOpacity: 1}).addTo(m).bindPopup(`<b>${t}</b><br>${esc(p.name)}`);
     m.fitBounds(g.getBounds(), {padding: [24, 24]}); bm = {m, x, dot: null}; };
   const sv = store.get(bikeKey(r, a, b), null); if (sv) { show(sv); if (Date.now() - sv.at < 60 * 864e5) return; }
   else E.innerHTML = top + `<p class="st na" style="margin-top:18px">Comparing roads and hills. This takes about 10 seconds…</p>`;
-  try { const res = await findBike(r, a, b); if (here_() && planOf(r).a === a && planOf(r).b === b) show(res); }
-  catch { if (!sv && here_()) { const o = bikeFor(r, a, b); E.innerHTML = top + `<div class="note"><b>Couldn't check the hills right now.</b> That needs a signal. ${o ? `Here's the basic route: ${o.mi} mi by road, without hill info.` : ""}</div><button class="btn" data-act="bike">Try again</button>${o ? `<div class="map" id="bmap"></div>` : ""}`; if (o) { const m = mkMap("bmap"), g = line(m, o.line, {color: "#6b3fa0", weight: 6}); m.fitBounds(g.getBounds(), {padding: [24, 24]}); } } }
+  if (hillJobs[bikeKey(r, a, b)]?.bad) delete hillJobs[bikeKey(r, a, b)];
+  try { const res = await hillsFor(r, a, b); if (here_() && planOf(r).a === a && planOf(r).b === b) show(res); }
+  catch { if (!sv && here_()) { const o = bikeFor(r, a, b); E.innerHTML = top + `<div class="note"><b>Couldn't check the hills right now.</b> That needs a signal. ${o ? `Here's the basic route: ${o.mi} mi by road, without hill info.` : ""}</div><button class="btn" data-act="bike">Try again</button>${o ? `<div class="map" id="bmap"></div>` : ""}`; if (o) { const m = mkMap("bmap"), g = bikeLine(m, o); m.fitBounds(g.getBounds(), {padding: [24, 24]}); } } }
 }
 let bm = null;
 function stopRide() { if (bikeWatch != null) navigator.geolocation.clearWatch(bikeWatch); bikeWatch = null; }
