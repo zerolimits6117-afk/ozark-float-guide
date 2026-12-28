@@ -414,7 +414,9 @@ function pPoints(r, E) {
   <p class="small mute">Sources: ${r.src.map(([t, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)}</a>`).join(", ")}</p>`;
 }
 async function getWx(r, ll) {
-  const p = await getJSON(`https://api.weather.gov/points/${ll[0].toFixed(4)},${ll[1].toFixed(4)}`), f = await getJSON(p.properties.forecast);
+  // weather.gov often fails once and then answers, so ask up to three times
+  const ask = async u => { for (let k = 0; ; k++) { try { return await getJSON(u); } catch (e) { if (k >= 2 || !navigator.onLine) throw e; await nap(1500 * (k + 1)); } } };
+  const p = await ask(`https://api.weather.gov/points/${ll[0].toFixed(4)},${ll[1].toFixed(4)}`), f = await ask(p.properties.forecast);
   const w = {at: Date.now(), p: f.properties.periods.slice(0, 10).map(x => ({n: x.name, t: x.temperature, s: x.shortForecast, w: x.windSpeed, r: x.probabilityOfPrecipitation?.value}))}; store.set("wx." + r.id, w); return w;
 }
 async function pWeather(r, E) {

@@ -5,11 +5,15 @@ ROOT=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 src=open(ROOT+'/test/t.py').read();import json;exec(src[src.index('now=datetime'):src.index('with sync_playwright')])
 H=functools.partial(http.server.SimpleHTTPRequestHandler,directory=ROOT+'/www');H.log_message=lambda *a:None
 s=http.server.ThreadingHTTPServer(('localhost',8096),H);threading.Thread(target=s.serve_forever,daemon=True).start();U='http://localhost:8096/'
+seen=[0]
+def flaky(r): # every third answer is a weather.gov error
+  seen[0]+=1
+  r.fulfill(status=500,body='{}',headers={'access-control-allow-origin':'*'}) if seen[0]%3==1 else wx(r)
 with sync_playwright() as p:
   B=p.chromium.launch()
   def ctx():
    c=B.new_context(viewport={'width':390,'height':800},timezone_id='America/Chicago',permissions=['geolocation'],geolocation={'latitude':36.568,'longitude':-94.425,'accuracy':8})
-   c.route(re.compile('openstreetmap'),lambda r:r.abort());c.route(re.compile('api.waterdata'),usgs);c.route(re.compile('api.weather'),wx);c.route(re.compile('brouter.de'),bike)
+   c.route(re.compile('openstreetmap'),lambda r:r.abort());c.route(re.compile('api.waterdata'),usgs);c.route(re.compile('api.weather'),flaky);c.route(re.compile('brouter.de'),bike)
    c.route(re.compile('basemap.nationalmap'),lambda r:r.fulfill(body='<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#cfe3c0"/></svg>',headers={'access-control-allow-origin':'*','content-type':'image/svg+xml'}))
    return c
   err=[]
