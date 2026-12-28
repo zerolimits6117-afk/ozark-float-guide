@@ -52,9 +52,13 @@ with sync_playwright() as p:
   bad=g.evaluate('''()=>DATA.rivers.map(r=>r.id+": "+r.anchors.length+"/"+r.pts.length+" "+(r.cum.at(-1)).toFixed(0)+"mi line vs "+(r.pts.at(-1).mi-r.pts[0].mi).toFixed(0)+" dropped "+r.pts.filter(p=>!r.anchors.some(a=>a.i===p.i)).map(p=>p.mi))''');print('\n'.join(bad))
   for r in g.evaluate('DATA.rivers.map(r=>r.id)'):
     g.goto(U+'#'+r);g.wait_for_selector('#part')
-    for t in('plan','bike','points','weather','weeks','fish'):
+    for t in('plan','bike','points','out','weather','weeks','fish'):
       g.click(f'[data-part={t}]');g.wait_for_timeout(250 if t=='bike' else 60);wide(r+t)
       if r=='elk':S('2'+t);
+  # every river lists outfitters or is marked solo
+  assert g.evaluate("DATA.rivers.every(r=>DATA.out[r.id])&&Object.keys(DATA.out).length===DATA.rivers.length")
+  g.goto(U);g.click('[data-filter=solo]');g.wait_for_timeout(100);n=g.locator('.rv').count();print('solo rivers:',n);assert n==g.locator('.solo').count()==g.evaluate("Object.values(DATA.out).filter(x=>!x.o.length).length");wide('solo');S('o1');g.click('[data-filter=all]')
+  for r in('flatcreek','kings'):g.goto(U+'#'+r);g.click('[data-part=out]');g.evaluate("document.querySelector('.jump').scrollIntoView()");g.wait_for_timeout(100);S('o_'+r)
   g.goto(U+'#elk');g.wait_for_timeout(200);S('bk0');g.click('[data-act=bike]');g.wait_for_selector('.opts',timeout=30000);g.wait_for_timeout(300);S('bk1');print(g.inner_text('.opts'));g.evaluate('scrollBy(0,560)');g.click('[data-act=ride]');g.wait_for_timeout(300);print('ride:',g.inner_text('#rideinfo'));S('bk2')
   g.click('[data-part=plan]');g.click('[data-act=save]');g.evaluate('scrollTo(0,620)');g.wait_for_timeout(200);S('3plan2')
   g.click('[data-act=ready]');g.wait_for_timeout(200);S('4ready');g.click('[data-act=start]');g.wait_for_timeout(800);S('5float')

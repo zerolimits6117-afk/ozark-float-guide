@@ -89,3 +89,4 @@ ol.pts li.sel::before{background:var(--sand);border-color:var(--sand)}
 .hill svg{display:block;width:100%;height:130px;background:light-dark(#e9e3d2,#17363f);border-radius:12px 12px 0 0}.key{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:14px;margin-top:8px}.key i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px}.ride{padding-left:20px;margin:0}.ride li{margin:6px 0}
 .keep{border:1.5px solid var(--line);border-radius:14px;padding:14px;margin:12px 0}.keep p{margin:4px 0 0}.keep .btn{margin-top:10px}.prog{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin-top:10px}.prog i{display:block;height:100%;background:#2f9e6b}
 .keep .st{margin-top:7px}.keep>b{font-size:18px}
+.solo{display:inline-block;margin-top:6px;padding:2px 9px;border-radius:7px;font-size:14px;font-weight:700;background:light-dark(#fbedcb,#3b3018)}

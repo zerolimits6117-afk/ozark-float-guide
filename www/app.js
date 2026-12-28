@@ -284,6 +284,7 @@ async function findBike(r, a, b) {
 }
 
 /* ---------- views ---------- */
+const solo = r => !DATA.out[r.id].o.length; // no outfitter found
 let route = "rivers", filter = "all", part = "plan", here = null;
 // Distances are measured from wherever this phone is, never from a fixed town. The spot stays on the phone, rounded to about half a mile.
 let near = PREVIEW ? null : store.get("near", null), nearBusy = false;
@@ -312,12 +313,12 @@ const HERO = `<svg viewBox="0 0 420 118" aria-hidden="true"><path d="M0 60V24l34
 function vRivers() {
   const ord = {good: 0, low: 1, na: 2, high: 3};
   let L_ = DATA.rivers.map(r => { const gid = r.gauges[0][0]; return {r, gid, t: rating(gid), v: reading(gid), o: odds(gid, W), d: closest(r)?.d}; });
-  if (filter === "home") L_ = L_.filter(x => x.d <= 100); else if (filter === "good") L_ = L_.filter(x => x.t.cls === "good"); else if (/^(MO|AR|OK)$/.test(filter)) L_ = L_.filter(x => x.r.state === filter);
+  if (filter === "home") L_ = L_.filter(x => x.d <= 100); else if (filter === "solo") L_ = L_.filter(x => solo(x.r)); else if (filter === "good") L_ = L_.filter(x => x.t.cls === "good"); else if (/^(MO|AR|OK)$/.test(filter)) L_ = L_.filter(x => x.r.state === filter);
   L_.sort((a, b) => filter === "near" && near ? a.d - b.d : ord[a.t.cls] - ord[b.t.cls] || (b.o ?? 0) - (a.o ?? 0));
-  const F = [["all", "All " + DATA.rivers.length], ["near", "Nearest first"], ["home", "Within 100 mi of me"], ["good", "Floatable now"], ["MO", "Missouri"], ["AR", "Arkansas"], ["OK", "Oklahoma"]];
+  const F = [["all", "All " + DATA.rivers.length], ["near", "Nearest first"], ["home", "Within 100 mi of me"], ["good", "Floatable now"], ["solo", "Solo rivers"], ["MO", "Missouri"], ["AR", "Arkansas"], ["OK", "Oklahoma"]];
   V.innerHTML = `<header class="hero"><h1>Ozark Float Guide</h1>${HERO}</header>${fresh()}${nearBar()}
-  <div class="chips">${F.map(([k, t]) => `<button data-filter="${k}" aria-pressed="${filter === k}">${t}</button>`).join("")}</div>
-  ${L_.map(({r, t, v, o, d}) => `<a class="rv" href="#${r.id}"><div><h3>${esc(r.name)}</h3><div class="st ${t.cls}">${t.text}</div><div class="small mute">${d != null ? miles(d) + " from you in a straight line" : esc(r.where)}${o != null ? `. This week: floatable ${o}% of days in past years` : ""}</div></div><div class="n"><b>${v?.cfs != null ? fmt(v.cfs) : "–"}</b><span class="small mute">cfs</span></div></a>`).join("") || `<p class="pad mute">${filter === "home" ? `No rivers in this guide are within 100 miles of you. Choose Nearest first to see the closest ones.` : `No rivers match right now. Water levels may be low, or the readings may be too old to judge. Tap Refresh, or choose All ${DATA.rivers.length}.`}</p>`}`;
+  <div class="chips">${F.map(([k, t]) => `<button data-filter="${k}" aria-pressed="${filter === k}">${t}</button>`).join("")}</div>${filter === "solo" ? `<p class="pad small mute">No outfitter was found on these ${L_.length} rivers. Bring your own boat and plan your own way back. That doesn't make them easy, so check each river's hazards first.</p>` : ""}
+  ${L_.map(({r, t, v, o, d}) => `<a class="rv" href="#${r.id}"><div><h3>${esc(r.name)}</h3><div class="st ${t.cls}">${t.text}</div><div class="small mute">${d != null ? miles(d) + " from you in a straight line" : esc(r.where)}${o != null ? `. This week: floatable ${o}% of days in past years` : ""}</div>${solo(r) ? `<div class="solo">Solo river, no outfitter</div>` : ""}</div><div class="n"><b>${v?.cfs != null ? fmt(v.cfs) : "–"}</b><span class="small mute">cfs</span></div></a>`).join("") || `<p class="pad mute">${filter === "home" ? `No rivers in this guide are within 100 miles of you. Choose Nearest first to see the closest ones.` : `No rivers match right now. Water levels may be low, or the readings may be too old to judge. Tap Refresh, or choose All ${DATA.rivers.length}.`}</p>`}`;
 }
 function gaugeBox(gid) {
   const g = DATA.gauges[gid], v = reading(gid), t = rating(gid), h = DATA.hist[gid];
@@ -330,13 +331,13 @@ function gaugeBox(gid) {
   <p class="small mute">Read ${ago(ageH(v))}${h ? `. Typical this week: ${fmt(h.m[W])} cfs` : ""}${v.tc != null ? `. Water ${Math.round(v.tc * 1.8 + 32)}°F` : ""}. Range source: ${esc(g.src)}. <a href="https://waterdata.usgs.gov/monitoring-location/USGS-${gid}/" target="_blank" rel="noopener">See it on USGS</a></p></div>`;
 }
 function vRiver(r) {
-  const T = [["plan", "Plan"], ["bike", "Bike route"], ["points", "Access"], ["weather", "Weather"], ["weeks", "Best months"], ["fish", "Fishing"]];
+  const T = [["plan", "Plan"], ["bike", "Bike route"], ["points", "Access"], ["out", "Outfitters"], ["weather", "Weather"], ["weeks", "Best months"], ["fish", "Fishing"]];
   V.innerHTML = `<header class="rh"><a class="back" href="#rivers">‹ All rivers</a><h1>${esc(r.name)}</h1><p>${esc(r.blurb)}</p><p class="small" id="away">${awayText(r)}</p></header>
   ${r.gauges.length > 1 ? gaugeBox(gaugeFor(r, planOf(r).a.mi)) : gaugeBox(r.gauges[0][0])}
   <div class="pad small mute"><p>${esc(r.gnote)}${r.approx ? " Mile numbers on this river are estimates." : ""}</p></div>
   <div class="pad"><button class="btn bk" data-act="bike"><svg viewBox="0 0 32 20" aria-hidden="true"><circle cx="7" cy="13" r="5.5"/><circle cx="25" cy="13" r="5.5"/><path d="M7 13l5-8h9l4 8M12 5l4 8h-9M16 13l5-8M10 3h4M20 2h4"/></svg>Bike route</button></div>
   <div class="jump" role="tablist">${T.map(([k, t]) => `<button role="tab" data-part="${k}" aria-selected="${part === k}">${t}</button>`).join("")}</div><div class="pad" id="part"></div>`;
-  ({plan: pPlan, bike: pBike, points: pPoints, weather: pWeather, weeks: pWeeks, fish: pFish})[part](r, document.getElementById("part"));
+  ({plan: pPlan, bike: pBike, points: pPoints, out: pOut, weather: pWeather, weeks: pWeeks, fish: pFish})[part](r, document.getElementById("part"));
 }
 function pPlan(r, E) {
   const {a, b, ok, mi} = planOf(r), opt = s => r.pts.filter(canUse).map(p => `<option value="${p.i}"${p === s ? " selected" : ""}>${p.mi} · ${esc(p.name)}</option>`).join("");
@@ -412,6 +413,11 @@ function pPoints(r, E) {
   const {a, b} = planOf(r);
   E.innerHTML = `<ol class="pts">${r.pts.map(p => `<li class="${p.type}${p === a || p === b ? " sel" : ""}"><span class="mi">${p.mi}</span><h3>${esc(p.name)}</h3><div class="small mute">${{public: "Public access", private: "Private, ask or pay first", road: "Bridge or road access", hazard: "Hazard", landmark: "Landmark"}[p.type]}${p.note ? ". " + esc(p.note) : ""}</div>${canUse(p) ? `<div class="pb"><button data-set="0" data-i="${p.i}">Put in</button><button data-set="1" data-i="${p.i}">Take out</button><a target="_blank" rel="noopener" href="${gmap(p)}">Directions</a></div>` : ""}</li>`).join("")}</ol>
   <p class="small mute">Sources: ${r.src.map(([t, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)}</a>`).join(", ")}</p>`;
+}
+function pOut(r, E) {
+  const x = DATA.out[r.id], n = x.n ? `<p>${esc(x.n)}</p>` : "", tail = `<p class="small mute">Listed as a convenience, not a recommendation. Checked December 2026 against the 2025 Missouri outfitter directory, the National Park Service, the Illinois River guide from GRDA, tourism listings and outfitters' own sites.</p>`;
+  if (solo(r)) { E.innerHTML = `<h2>Solo river</h2><p>${x.sure ? "Nobody rents boats or runs shuttles here." : "No outfitter turned up for this river."} Bring your own boat and get yourself back to your car.</p>${n}<button class="btn" data-act="bike">Plan the bike ride back</button><div class="warn"><b>Nobody is here to pick you up.</b> Before you launch, tap Share plan on the Plan tab and send it to someone who will call for help if you don't check in.</div>${x.sure ? "" : `<p class="small mute">Know someone who runs shuttles here? They may just not be listed anywhere.</p>`}${tail}`; return; }
+  E.innerHTML = `<h2>Boats and shuttles</h2><p class="mute">Many close for winter and some only shuttle their own boats, so call first.</p>${n}${x.o.map(([name, town, tel, site]) => `<div class="tl"><h3>${esc(name)}</h3><p class="small mute">${esc(town)}</p><div class="pb">${tel ? `<a href="tel:${tel}">Call ${tel}</a>` : ""}${site ? `<a target="_blank" rel="noopener" href="http://${esc(site)}">Website</a>` : ""}</div></div>`).join("")}${tail}`;
 }
 async function getWx(r, ll) {
   // weather.gov often fails once and then answers, so ask up to three times
