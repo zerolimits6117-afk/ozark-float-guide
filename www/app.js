@@ -439,8 +439,35 @@ function pWeeks(r, E) {
   E.innerHTML = `<h2>${best.length ? `Best bets: ${best.length === 12 ? "any month" : best.join(", ")}` : "Floats mostly after rain"}</h2><p class="mute">Share of days the ${esc(g.short)} gauge sat in the floatable range.</p>${m.map(([n, o], i) => `<div class="wk${i === now.getMonth() ? " now" : ""}"><span>${n}</span><i><u style="width:${o ?? 0}%"></u></i><b>${o == null ? "–" : o + "%"}</b></div>`).join("")}<p class="small mute">From USGS daily flows, December 2023 to November 2026. This looks at water level only, not weather.</p>`;
 }
 const SEASON = ["Cold water. Bass hold in deep, slow pools. Fish small baits slowly at midday.", "Still cold. The first warm spells wake fish up near deep cover.", "Water warms into the 50s. Bass move toward the heads of pools.", "Prime time, with active fish and rising water.", "Spawn. Bass guard beds in calm water, so release them quickly.", "Excellent. Try topwater early and late.", "Hot and low. Fish shade and riffle heads early and late.", "Lowest water of the year. Wade the deeper runs.", "Nights cool off and fish feed harder.", "Some of the year's best fishing if rain brings the water up.", "Fish slide toward winter pools. Warm afternoons are best.", "Cold and slow. Take short trips on sunny days and dress for a swim."];
+// Fish pictures come from Wikimedia Commons. The phone keeps its own copy (see saveFish) so they open with no signal.
+const WM = "https://thumb.wikimedia.org/wikipedia/commons/thumb/", FISH_STORE = "fishpics-1";
+const pic = (dir, f) => `${WM}${dir}/${f}/500px-${f}`;
+const FISH = [ // [name, shows when the river's list says this, picture, how to tell it, photo fills the frame]
+  ["Smallmouth bass", /smallmouth|black bass/i, pic("d/d0", "Smallmouth_bass.png"), "Bronze with dark up-and-down bars. Jaw stops below the eye."],
+  ["Largemouth bass", /largemouth|black bass/i, pic("1/1a", "Largemouth_bass_-_DPLA_-_%28white_background%29.jpg"), "Dark stripe down the side. Jaw reaches past the eye."],
+  ["Spotted bass", /spotted|black bass/i, pic("0/00", "Micropterus_punctulatus_1.jpg"), "Blotchy dark stripe, with rows of small spots below it.", 1],
+  ["Ozark bass", /ozark (\(goggle-eye\) )?bass/i, pic("5/5d", "Ambloplites_constellatus.jpg"), "Dark freckles scattered over the sides. Often called goggle-eye.", 1],
+  ["Rock bass (goggle-eye)", /rock bass/i, pic("3/3b", "Rock_Bass_%28Ambloplites_rupestris%29_%2851042377358%29.jpg"), "Big reddish eye and rows of dark spots."],
+  ["Walleye", /walleye/i, pic("9/96", "Sander_vitreus.jpg"), "Large glassy eye. White tip on the bottom of the tail.", 1],
+  ["White bass", /white bass/i, pic("1/14", "Morone_chrysops_white_bass_fish_%28white_background%29.jpg"), "Silver with thin dark stripes along the side."],
+  ["Rainbow trout", /rainbow|(^|, )trout/i, pic("c/cf", "Oncorhynchus_mykiss_mid_res_150dpi_whiteBG.jpg"), "Pink stripe down the side. Black spots, even on the tail."],
+  ["Brown trout", /brown|(^|, )trout/i, pic("4/45", "Brown_trout_FWS_white_background.jpg"), "Black and red spots with pale rings. Few or none on the tail."],
+  ["Channel catfish", /channel|(^|, )catfish/i, pic("b/bf", "Ictalurus_punctatus_%28white_background%29.png"), "Deeply forked tail. Often has small dark spots."],
+  ["Flathead catfish", /flathead|(^|, )catfish/i, pic("9/99", "Flathead_catfish_%28white_background%29.jpg"), "Wide flat head, lower jaw sticks out, tail barely notched."],
+  ["Blue catfish", /blue.*catfish/i, pic("f/fa", "Blue_catfish_ictalurus_furcatus_fish_%28white_background%29.jpg"), "Forked tail, no spots, and a long straight-edged belly fin."],
+  ["Longear sunfish", /sunfish/i, pic("c/c9", "Lepomis_megalotis2_%28white_background%29.jpg"), "Long black ear flap and bright blue lines on the cheek."],
+  ["Green sunfish", /green sunfish|(^|, |and )sunfish/i, pic("6/6c", "Lepomis_cyanellus_Raver_%28white_background%29.jpg"), "Big mouth for a sunfish. Yellow or orange fin edges."]
+];
+const fishOf = r => FISH.filter(f => f[1].test(r.fish.species));
+async function saveFish() {
+  if (!CAN_SAVE || !navigator.onLine) return;
+  try { const c = await caches.open(FISH_STORE); for (const f of FISH) if (!await c.match(f[2])) { const x = await fetch(f[2], {mode: "cors"}); if (x.ok) await c.put(f[2], x); } } catch {} // tries again next time the app opens
+}
+setTimeout(saveFish, 4000);
 function pFish(r, E) {
-  E.innerHTML = `<h2>${MONTHS[now.getMonth()]}: what to expect</h2><p>${SEASON[now.getMonth()]}</p><h2>What's here</h2><p>${esc(r.fish.species)}.</p><p>${esc(r.fish.notes)}</p><div class="note">${esc(r.fish.reg)}</div><div class="pb"><a target="_blank" rel="noopener" href="${{MO: "https://mdc.mo.gov/fishing", AR: "https://www.agfc.com/fishing/", OK: "https://www.wildlifedepartment.com/fishing"}[r.state]}">Rules and licenses</a></div>`;
+  const F = fishOf(r), loose = /(^|, |and )(sunfish|catfish)/i.test(r.fish.species);
+  E.innerHTML = `<h2>${MONTHS[now.getMonth()]}: what to expect</h2><p>${SEASON[now.getMonth()]}</p><h2>What's here</h2><p>${esc(r.fish.species)}.</p>${F.length ? `<div class="fish">${F.map(f => `<figure><div${f[4] ? ' class="ph"' : ""}><img src="${f[2]}" alt="${esc(f[0])}" decoding="async"></div><figcaption><b>${esc(f[0])}</b>${esc(f[3])}</figcaption></figure>`).join("")}</div>${loose ? `<p class="small mute">Where the list only says sunfish or catfish, the pictures show common kinds.</p>` : ""}` : ""}<p>${esc(r.fish.notes)}</p><div class="note">${esc(r.fish.reg)}</div><div class="pb"><a target="_blank" rel="noopener" href="${{MO: "https://mdc.mo.gov/fishing", AR: "https://www.agfc.com/fishing/", OK: "https://www.wildlifedepartment.com/fishing"}[r.state]}">Rules and licenses</a></div>${F.length ? `<p class="small mute">Pictures from <a target="_blank" rel="noopener" href="https://commons.wikimedia.org/wiki/Category:Duane_Raver">Wikimedia Commons</a>: Duane Raver and others, U.S. Fish and Wildlife Service.${F.some(f => f[0] === "Ozark bass") ? ` Ozark bass by <a target="_blank" rel="noopener" href="https://commons.wikimedia.org/wiki/File:Ambloplites_constellatus.jpg">kristofz</a>, <a target="_blank" rel="noopener" href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.` : ""} Check the rules before you keep a fish.</p>` : ""}`;
+  E.querySelectorAll(".fish img").forEach(m => m.onerror = () => { m.parentNode.textContent = PREVIEW ? "Picture shows in the phone app" : "Picture needs a signal the first time"; });
 }
 function vMap() {
   V.innerHTML = `<div id="amap" class="map" style="margin:0;height:calc(100dvh - var(--tab))"></div>`; V.style.paddingBottom = "0";

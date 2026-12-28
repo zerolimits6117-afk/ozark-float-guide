@@ -30,6 +30,7 @@ with sync_playwright() as p:
     pg.set_viewport_size({'width':n,'height':n});pg.set_content(f'<body style="margin:0">{svg}');pg.screenshot(path=ROOT+f'/www/icons/icon-{n}.png')
   c=b.new_context(viewport={'width':390,'height':800},device_scale_factor=1,permissions=['geolocation'],geolocation={'latitude':36.568,'longitude':-94.425,'accuracy':8})
   c.route(re.compile('api.waterdata'),usgs);c.route(re.compile('api.weather'),wx);c.route(re.compile('brouter.de'),bike);c.route(re.compile('tile.openstreetmap'),lambda r:r.abort())
+  c.route(re.compile('thumb.wikimedia'),lambda r:r.fulfill(body='<svg xmlns="http://www.w3.org/2000/svg" width="500" height="200"><ellipse cx="250" cy="100" rx="230" ry="80" fill="#7a8f4a"/></svg>',headers={'access-control-allow-origin':'*','content-type':'image/svg+xml'}))
   g=c.new_page();err=[];g.on('pageerror',lambda e:err.append(str(e)));g.on('console',lambda m:m.type=='error' and 'ERR_FAILED' not in m.text and err.append(m.text))
   S=lambda n:g.screenshot(path=ROOT+f'/test/{n}.png')
   def wide(n):
@@ -55,6 +56,10 @@ with sync_playwright() as p:
     for t in('plan','bike','points','out','weather','weeks','fish'):
       g.click(f'[data-part={t}]');g.wait_for_timeout(250 if t=='bike' else 60);wide(r+t)
       if r=='elk':S('2'+t);
+  # fish pictures: every river with a species list shows some, and they stay on the phone
+  for r in g.evaluate('DATA.rivers.map(r=>[r.id,r.fish.species])'):
+    g.goto(U+'#'+r[0]);g.click('[data-part=fish]');f=g.locator('.fish b').all_inner_texts();print('fish',r[0]+':',', '.join(f));assert bool(f)==('No species' not in r[1]),r
+  g.wait_for_function("caches.open('fishpics-1').then(c=>c.keys()).then(k=>k.length===14)",timeout=20000)
   # every river lists outfitters or is marked solo
   assert g.evaluate("DATA.rivers.every(r=>DATA.out[r.id])&&Object.keys(DATA.out).length===DATA.rivers.length")
   g.goto(U);g.click('[data-filter=solo]');g.wait_for_timeout(100);n=g.locator('.rv').count();print('solo rivers:',n);assert n==g.locator('.solo').count()==g.evaluate("Object.values(DATA.out).filter(x=>!x.o.length).length");wide('solo');S('o1');g.click('[data-filter=all]')
@@ -67,4 +72,5 @@ with sync_playwright() as p:
   g.click('[data-act=end]');g.click('[data-act=end]');g.wait_for_timeout(300);S('7trips');wide('trips')
   g.click('#tabs a[href="#map"]');g.wait_for_timeout(500);S('8map');g.click('.leaflet-control-zoom-in');g.wait_for_timeout(400);g.click('#tabs a[href="#safety"]');g.wait_for_timeout(200);S('9safety');wide('safety')
   g.evaluate('navigator.serviceWorker.ready.then(()=>1)');g.wait_for_timeout(500);s.shutdown();s.server_close();c.set_offline(True);g.goto(U);g.wait_for_timeout(600);print('offline opens:',g.inner_text('h1'),'|',g.inner_text('#fresh'))
+  c.unroute(re.compile('thumb.wikimedia'));g.goto(U+'#elk');g.click('[data-part=fish]');g.wait_for_timeout(500);n=g.evaluate("[...document.querySelectorAll('.fish img')].filter(m=>m.naturalWidth).length");print('fish pictures offline:',n);assert n==6;S('f1')
   print('errors:',err)

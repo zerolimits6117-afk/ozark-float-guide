@@ -4,6 +4,7 @@ const FILES = ["./", "index.html", "app.css", "app.js", "data.js", "lib/leaflet.
 addEventListener("install", e => e.waitUntil(caches.open(V).then(c => c.addAll(FILES.map(f => new Request(f, {cache: "reload"})))).then(() => skipWaiting())));
 addEventListener("activate", e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith("ofg-") && x !== V).map(x => caches.delete(x)))).then(() => clients.claim())));
 addEventListener("fetch", e => {
+  if (e.request.url.startsWith("https://thumb.wikimedia.org/")) return e.respondWith(caches.match(e.request.url).then(r => r || fetch(e.request))); // fish pictures saved by app.js
   if (e.request.method !== "GET" || new URL(e.request.url).origin !== location.origin) return;
   e.respondWith(caches.match(e.request, {ignoreSearch: true}).then(r => r || fetch(e.request).catch(() => e.request.mode === "navigate" ? caches.match("index.html") : Response.error())));
 });

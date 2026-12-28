@@ -90,3 +90,7 @@ ol.pts li.sel::before{background:var(--sand);border-color:var(--sand)}
 .keep{border:1.5px solid var(--line);border-radius:14px;padding:14px;margin:12px 0}.keep p{margin:4px 0 0}.keep .btn{margin-top:10px}.prog{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin-top:10px}.prog i{display:block;height:100%;background:#2f9e6b}
 .keep .st{margin-top:7px}.keep>b{font-size:18px}
 .solo{display:inline-block;margin-top:6px;padding:2px 9px;border-radius:7px;font-size:14px;font-weight:700;background:light-dark(#fbedcb,#3b3018)}
+.fish{display:grid;grid-template-columns:repeat(auto-fill,minmax(155px,1fr));gap:16px 12px;margin:14px 0}.fish figure{margin:0}
+.fish figure>div{height:112px;padding:6px;background:#fff;color:#526366;border:1px solid var(--line);border-radius:12px;overflow:hidden;display:grid;place-items:center;text-align:center;font-size:14px}.fish figure>.ph{padding:0}
+.fish img{display:block;width:100%;height:100%;object-fit:contain}.fish .ph img{object-fit:cover}
+.fish figcaption{font-size:15px;line-height:1.35;margin-top:7px}.fish b{display:block;font-size:17px}
