@@ -94,3 +94,8 @@ ol.pts li.sel::before{background:var(--sand);border-color:var(--sand)}
 .fish figure>div{height:112px;grid-template:minmax(0,1fr)/minmax(0,1fr);padding:6px;background:#fff;color:#526366;border:1px solid var(--line);border-radius:12px;overflow:hidden;display:grid;place-items:center;text-align:center;font-size:14px}.fish figure>.ph{padding:0}
 .fish img{display:block;width:100%;height:100%;object-fit:contain}.fish .ph img{object-fit:cover}
 .fish figcaption{font-size:15px;line-height:1.35;margin-top:7px}.fish b{display:block;font-size:17px}
+/* camping */
+.camp{display:inline-flex;align-items:center;gap:6px;margin:6px 6px 0 0;padding:2px 9px;border-radius:7px;font-size:14px;font-weight:700;background:light-dark(#e6e2d5,#22363d);color:var(--mute)}
+.camp.yes{background:light-dark(#d8eedf,#173c2b);color:var(--good)}.camp.some{background:light-dark(#fbedcb,#3b3018);color:var(--ink)}
+.camp svg{width:17px;height:14px;fill:currentColor;fill-rule:evenodd;flex:none}
+.rules{margin:8px 0;padding-left:20px}.rules li{margin:6px 0}

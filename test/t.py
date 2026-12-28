@@ -53,13 +53,17 @@ with sync_playwright() as p:
   bad=g.evaluate('''()=>DATA.rivers.map(r=>r.id+": "+r.anchors.length+"/"+r.pts.length+" "+(r.cum.at(-1)).toFixed(0)+"mi line vs "+(r.pts.at(-1).mi-r.pts[0].mi).toFixed(0)+" dropped "+r.pts.filter(p=>!r.anchors.some(a=>a.i===p.i)).map(p=>p.mi))''');print('\n'.join(bad))
   for r in g.evaluate('DATA.rivers.map(r=>r.id)'):
     g.goto(U+'#'+r);g.wait_for_selector('#part')
-    for t in('plan','bike','points','out','weather','weeks','fish'):
+    for t in('plan','bike','points','camp','out','weather','weeks','fish'):
       g.click(f'[data-part={t}]');g.wait_for_timeout(250 if t=='bike' else 60);wide(r+t)
       if r=='elk':S('2'+t);
   # fish pictures: every river with a species list shows some, and they stay on the phone
   for r in g.evaluate('DATA.rivers.map(r=>[r.id,r.fish.species])'):
     g.goto(U+'#'+r[0]);g.click('[data-part=fish]');f=g.locator('.fish b').all_inner_texts();print('fish',r[0]+':',', '.join(f));assert bool(f)==('No species' not in r[1]),r
   g.wait_for_function("caches.open('fishpics-1').then(c=>c.keys()).then(k=>k.length===14)",timeout=20000)
+  # every river has a camping answer, and every campground listed is a real stop on that river
+  assert g.evaluate("DATA.rivers.every(r=>DATA.camp[r.id]&&(DATA.camp[r.id].s||[]).every(m=>r.pts.some(p=>p.mi===m&&!/hazard|landmark/.test(p.type))))&&Object.keys(DATA.camp).length===DATA.rivers.length")
+  g.goto(U);assert g.locator('.camp').count()==48;g.click('[data-filter=camp]');g.wait_for_timeout(100);n=g.locator('.rv').count();print('camping rivers:',n);assert n==g.evaluate("Object.values(DATA.camp).filter(x=>x.k!=='none').length") and 'Gravel bar camping allowed' in g.inner_text('.rv .camp');wide('camp');S('c1');g.click('[data-filter=all]')
+  for r in('current','elk'):g.goto(U+'#'+r);g.click('[data-part=camp]');g.evaluate("document.querySelector('.jump').scrollIntoView()");g.wait_for_timeout(100);g.screenshot(path=ROOT+f'/test/c_{r}.png',full_page=True)
   # every river lists outfitters or is marked solo
   assert g.evaluate("DATA.rivers.every(r=>DATA.out[r.id])&&Object.keys(DATA.out).length===DATA.rivers.length")
   g.goto(U);g.click('[data-filter=solo]');g.wait_for_timeout(100);n=g.locator('.rv').count();print('solo rivers:',n);assert n==g.locator('.solo').count()==g.evaluate("Object.values(DATA.out).filter(x=>!x.o.length).length");wide('solo');S('o1');g.click('[data-filter=all]')
