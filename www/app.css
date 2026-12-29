@@ -99,3 +99,6 @@ ol.pts li.sel::before{background:var(--sand);border-color:var(--sand)}
 .camp.yes{background:light-dark(#d8eedf,#173c2b);color:var(--good)}.camp.some{background:light-dark(#fbedcb,#3b3018);color:var(--ink)}
 .camp svg{width:17px;height:14px;fill:currentColor;fill-rule:evenodd;flex:none}
 .rules{margin:8px 0;padding-left:20px}.rules li{margin:6px 0}
+/* search */
+.find{padding:14px 16px 0}.find input{width:100%;min-height:50px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);padding:8px 14px;font-size:17px}
+.rv[hidden]{display:none}.hit:empty{display:none}.rh .vid{background:#f4b942;color:#14242a;display:block;text-align:center;margin-top:12px;text-decoration:none}

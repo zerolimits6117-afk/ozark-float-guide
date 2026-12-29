@@ -315,7 +315,16 @@ async function findNear(asked) {
   paintNear(); return !!got.coords;
 }
 const HERO = `<svg viewBox="0 0 420 118" aria-hidden="true"><path d="M0 60V24l34-9 30 7 24-15 40 11 22-6 26 14 18 1v33zM420 58V16l-28-9-32 12-26-6-30 17-20 2v26z" fill="#d8bd88"/><path d="M0 60V38l60 4 70-7 64 8v17zM420 58V34l-54 6-60-4-22 6v16z" fill="#a98a56"/><path d="M0 20l10-12 9 11 11-13 12 15 10-9 9 11 12-14 9 11 13-10 14 14 12-9 12 13 14-8 10 12-24-8-55-9-60 7zM420 13l-11-12-10 11-13-12-12 16-13-9-12 14-15-10-12 14-15-4-12 12 30-13 26 6 32-12z" fill="#2c7a5a"/><path d="M0 56h420v62H0z" fill="#1c7285"/><path d="M0 74c40-9 70 9 110 0s70 9 110 0 70 9 110 0 60 6 90 0v44H0z" fill="#155d6e"/><path d="M0 97c40-8 70 8 110 0s70 8 110 0 70 8 110 0 60 6 90 0v21H0z" fill="#f4f1e8" opacity=".09"/><path d="M168 80c14 13 76 13 92 0-20 5-72 5-92 0z" fill="#f4b942"/><circle cx="213" cy="58" r="6" fill="#f6d9b8"/><path d="M206 66h14l4 14h-22z" fill="#c8412b"/><path d="M186 88l54-26" stroke="#f6f1e2" stroke-width="3" stroke-linecap="round"/><path d="M181 91l9-7 2 4zM236 62l9-6 1 5z" fill="#f6f1e2" stroke="#f6f1e2" stroke-width="3" stroke-linejoin="round"/></svg>`;
+let find = "";
+const plain = t => t.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+// Hides rivers that don't match by name, county or access point
+function paintFind() {
+  const q = plain(find); let n = 0;
+  V.querySelectorAll(".rv").forEach(e => { const r = R[e.dataset.r], own = plain(r.name + " " + r.where).includes(q), p = !own && r.pts.find(p => canUse(p) && plain(p.name).includes(q)); e.hidden = !!q && !own && !p; if (!e.hidden) n++; const h = e.querySelector(".hit"); h.textContent = q && p ? "Has " + p.name : ""; });
+  const m = document.getElementById("nofind"); m.hidden = !q || n > 0; m.textContent = `Nothing matches "${find.trim()}". Try a river, a county or an access point.`;
+}
 function vRivers() {
+  const typing = document.activeElement?.id === "find";
   const ord = {good: 0, low: 1, na: 2, high: 3};
   let L_ = DATA.rivers.map(r => { const gid = r.gauges[0][0]; return {r, gid, t: rating(gid), v: reading(gid), o: odds(gid, W), d: closest(r)?.d}; });
   if (filter === "home") L_ = L_.filter(x => x.d <= 100); else if (filter === "solo") L_ = L_.filter(x => solo(x.r)); else if (filter === "camp") L_ = L_.filter(x => campOf(x.r).k !== "none"); else if (filter === "good") L_ = L_.filter(x => x.t.cls === "good"); else if (/^(MO|AR|OK)$/.test(filter)) L_ = L_.filter(x => x.r.state === filter);
@@ -323,8 +332,11 @@ function vRivers() {
   L_.sort((a, b) => cr(a) - cr(b) || (filter === "near" && near ? a.d - b.d : ord[a.t.cls] - ord[b.t.cls] || (b.o ?? 0) - (a.o ?? 0)));
   const F = [["all", "All " + DATA.rivers.length], ["near", "Nearest first"], ["home", "Within 100 mi of me"], ["good", "Floatable now"], ["camp", "Camping"], ["solo", "Solo rivers"], ["MO", "Missouri"], ["AR", "Arkansas"], ["OK", "Oklahoma"]];
   V.innerHTML = `<header class="hero"><h1>Ozark Float Guide</h1>${HERO}</header>${fresh()}${nearBar()}
+  <div class="find"><input type="search" id="find" value="${esc(find)}" placeholder="Search rivers, counties, access points" aria-label="Search rivers, counties and access points" autocomplete="off" enterkeyhint="search"></div>
   <div class="chips">${F.map(([k, t]) => `<button data-filter="${k}" aria-pressed="${filter === k}">${t}</button>`).join("")}</div>${filter === "solo" ? `<p class="pad small mute">No outfitter was found on these ${L_.length} rivers. Bring your own boat and plan your own way back. That doesn't make them easy, so check each river's hazards first.</p>` : filter === "camp" ? `<p class="pad small mute">Rivers where gravel bar camping is clearly allowed come first. Open a river and tap Camping for its rules and campgrounds.</p>` : ""}
-  ${L_.map(({r, t, v, o, d}) => `<a class="rv" href="#${r.id}"><div><h3>${esc(r.name)}</h3><div class="st ${t.cls}">${t.text}</div><div class="small mute">${d != null ? miles(d) + " from you in a straight line" : esc(r.where)}${o != null ? `. This week: floatable ${o}% of days in past years` : ""}</div>${campTag(r)}${solo(r) ? ` <div class="solo">Solo river, no outfitter</div>` : ""}</div><div class="n"><b>${v?.cfs != null ? fmt(v.cfs) : "–"}</b><span class="small mute">cfs</span></div></a>`).join("") || `<p class="pad mute">${filter === "home" ? `No rivers in this guide are within 100 miles of you. Choose Nearest first to see the closest ones.` : `No rivers match right now. Water levels may be low, or the readings may be too old to judge. Tap Refresh, or choose All ${DATA.rivers.length}.`}</p>`}`;
+  ${L_.map(({r, t, v, o, d}) => `<a class="rv" href="#${r.id}" data-r="${r.id}"><div><h3>${esc(r.name)}</h3><div class="small hit"></div><div class="st ${t.cls}">${t.text}</div><div class="small mute">${d != null ? miles(d) + " from you in a straight line" : esc(r.where)}${o != null ? `. This week: floatable ${o}% of days in past years` : ""}</div>${campTag(r)}${solo(r) ? ` <div class="solo">Solo river, no outfitter</div>` : ""}</div><div class="n"><b>${v?.cfs != null ? fmt(v.cfs) : "–"}</b><span class="small mute">cfs</span></div></a>`).join("") || `<p class="pad mute">${filter === "home" ? `No rivers in this guide are within 100 miles of you. Choose Nearest first to see the closest ones.` : `No rivers match right now. Water levels may be low, or the readings may be too old to judge. Tap Refresh, or choose All ${DATA.rivers.length}.`}</p>`}<p class="pad mute" id="nofind" hidden></p>`;
+  paintFind();
+  if (typing) { const e = document.getElementById("find"); e.focus(); e.setSelectionRange(find.length, find.length); }
 }
 function gaugeBox(gid) {
   const g = DATA.gauges[gid], v = reading(gid), t = rating(gid), h = DATA.hist[gid];
@@ -338,7 +350,7 @@ function gaugeBox(gid) {
 }
 function vRiver(r) {
   const T = [["plan", "Plan"], ["bike", "Bike route"], ["points", "Access"], ["camp", "Camping"], ["out", "Outfitters"], ["weather", "Weather"], ["weeks", "Best months"], ["fish", "Fishing"]];
-  V.innerHTML = `<header class="rh"><a class="back" href="#rivers">‹ All rivers</a><h1>${esc(r.name)}</h1><p>${esc(r.blurb)}</p><p class="small" id="away">${awayText(r)}</p></header>
+  V.innerHTML = `<header class="rh"><a class="back" href="#rivers">‹ All rivers</a><h1>${esc(r.name)}</h1><p>${esc(r.blurb)}</p><p class="small" id="away">${awayText(r)}</p>${DATA.video?.[r.id] ? `<a class="btn vid" target="_blank" rel="noopener" href="https://www.youtube.com/watch?v=${esc(DATA.video[r.id])}">Watch us float this river</a>` : ""}</header>
   ${r.gauges.length > 1 ? gaugeBox(gaugeFor(r, planOf(r).a.mi)) : gaugeBox(r.gauges[0][0])}
   <div class="pad small mute"><p>${esc(r.gnote)}${r.approx ? " Mile numbers on this river are estimates." : ""}</p></div>
   <div class="pad"><button class="btn bk" data-act="bike"><svg viewBox="0 0 32 20" aria-hidden="true"><circle cx="7" cy="13" r="5.5"/><circle cx="25" cy="13" r="5.5"/><path d="M7 13l5-8h9l4 8M12 5l4 8h-9M16 13l5-8M10 3h4M20 2h4"/></svg>Bike route</button></div>
@@ -561,19 +573,23 @@ function vSafety() {
   V.innerHTML = `<div class="top"><h1>Safety</h1></div><div class="pad"><a class="btn red" href="tel:911">Call 911</a><div class="note" id="wh"><b>Where am I?</b><p>${here ? `${here[0].toFixed(5)}, ${here[1].toFixed(5)}` : "Tap below to get coordinates you can read to 911. This works without cell service."}</p></div><div class="two"><button class="btn alt" data-act="fix">Get my coordinates</button><button class="btn alt" data-act="where">Send my location</button></div>
   <h2>Know before you go</h2><div class="warn"><b>Low-water bridges and dams kill good swimmers.</b> Water can pin you against them. Get out well upstream and carry around.</div><p>Stay off high, muddy or rising water. If a creek starts to rise, get out and move to high ground.</p><p>Stay clear of downed trees. Current pushes boats and people into the branches.</p><p>If you flip, get upstream of your boat, float on your back with your feet downstream, and work toward shore. Don't stand up in fast water.</p><p>In cold months, dress for the water temperature, not the air.</p><p>Tell someone your plan and when to call for help. <b>Share plan</b> on any float does this.</p>
   <h2>Gear check</h2>${GEAR.map((g, i) => `<label class="ck"><input type="checkbox" data-gear="${i}"${c[i] ? " checked" : ""}>${g}</label>`).join("")}<div class="two"><button class="btn alt" data-act="clear">Clear checks</button></div>
+  <h2>Share the app</h2><p>Know someone who floats? Send them the app.</p><button class="btn" data-act="tell">Share this app</button>
   <h2>About this app</h2><p class="small mute">Water levels come from the U.S. Geological Survey and are provisional. Forecasts come from the National Weather Service. Rivers and maps are from OpenStreetMap contributors (ODbL). Saved offline maps are from the U.S. Geological Survey. Most floatable ranges are rules of thumb from paddlers. Any of this can be wrong or out of date, and none of it promises a float is safe. Check conditions yourself.</p></div>`;
 }
 
 /* ---------- sharing ---------- */
 async function share(text) { if (navigator.share) { try { await navigator.share({text}); return; } catch (e) { if (e.name === "AbortError") return; } } try { await navigator.clipboard.writeText(text); toast("Copied. Paste it into a text message."); } catch { toast("Sharing isn't available here."); } }
+const appLink = h => PREVIEW ? "" : location.origin + location.pathname + (h ? "#" + h : ""); // the preview has no address to share
 function sharePlan() { const r = R[route], x = r ? planOf(r) : ready && {a: R[ready.r].pts[ready.a], b: R[ready.r].pts[ready.b]}, q = r || R[ready.r]; const h = (x.b.mi - x.a.mi) / pace;
-  share(`Float plan: ${q.name}\nPut in: ${x.a.name} (${x.a.ll.join(", ")})\nTake out: ${x.b.name} (${x.b.ll.join(", ")})\nAbout ${(x.b.mi - x.a.mi).toFixed(1)} river miles, ${dur(h)} of floating plus stops.\nI'll text you when I'm off the water. If you don't hear from me, call 911 and give them this.`); }
+  share(`Float plan: ${q.name}\nPut in: ${x.a.name} (${x.a.ll.join(", ")})\nTake out: ${x.b.name} (${x.b.ll.join(", ")})\nAbout ${(x.b.mi - x.a.mi).toFixed(1)} river miles, ${dur(h)} of floating plus stops.\nI'll text you when I'm off the water. If you don't hear from me, call 911 and give them this.${PREVIEW ? "" : `\n\nSee this float in Ozark Float Guide: ${appLink(`${q.id}/${x.a.mi}/${x.b.mi}`)}`}`); }
 const fixOnce = () => new Promise((ok, no) => { if (!navigator.geolocation) return no(Error("none")); navigator.geolocation.getCurrentPosition(p => { here = [p.coords.latitude, p.coords.longitude]; ok(here); }, no, {enableHighAccuracy: true, timeout: 20000, maximumAge: 60000}); });
 const noGPS = () => toast("Couldn't get your location. Check that location is allowed for this app.");
 
 /* ---------- routing and events ---------- */
 function render(keep) {
   const y = scrollY; bm = null; stopRide(); maps.forEach(m => m.remove()); maps = []; fm = null; V.style.paddingBottom = "";
+  const f = location.hash.match(/^#([a-z-]+)\/([\d.]+)\/([\d.]+)$/);
+  if (f) { const r = R[f[1]], at = m => r?.pts.find(p => p.mi === +m && canUse(p)), a = at(f[2]), b = at(f[3]); if (a && b && b.mi > a.mi) { plans[r.id] = [a.i, b.i]; store.set("plans", plans); } history.replaceState(null, "", r ? "#" + r.id : "#rivers"); }
   const h = location.hash.slice(1); if (!keep && h !== route && R[h]) part = "plan"; route = R[h] || /^(map|float|trips|safety)$/.test(h) ? h : "rivers";
   R[route] ? vRiver(R[route]) : ({rivers: vRivers, map: vMap, float: vFloat, trips: vTrips, safety: vSafety})[route]();
   document.querySelectorAll("#tabs a").forEach(a => { const on = a.hash === "#" + (R[route] ? "rivers" : route); on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"); });
@@ -581,6 +597,7 @@ function render(keep) {
 }
 const setPlan = (r, k, i) => { const p = planOf(r), s = [p.a.i, p.b.i]; s[k] = i; plans[r.id] = s; store.set("plans", plans); };
 addEventListener("hashchange", () => render());
+V.addEventListener("input", e => { if (e.target.id !== "find") return; find = e.target.value; if (find && filter !== "all") { filter = "all"; render(true); } else paintFind(); });
 V.addEventListener("change", e => { const t = e.target;
   if (t.dataset.pick) { bikeSel = 0; setPlan(R[route], +t.dataset.pick, +t.value); render(true); }
   if (t.id === "pace") { pace = +t.value; store.set("pace", pace); render(true); }
@@ -605,6 +622,7 @@ V.addEventListener("click", async e => { const b = e.target.closest("button"); i
     ready: () => { if (trip) return toast("Finish your current float first."); const p = planOf(r); ready = {r: r.id, a: p.a.i, b: p.b.i}; store.set("ready", ready); location.hash = "float"; },
     save: () => { const p = planOf(r); if (saved.some(x => x.r === r.id && x.a === p.a.i && x.b === p.b.i)) return toast("Already saved in My trips"); saved.unshift({r: r.id, a: p.a.i, b: p.b.i}); toast(store.set("saved", saved) ? "Saved to My trips" : "Couldn't save on this device"); },
     share: sharePlan,
+    tell: () => PREVIEW ? toast("Sharing works in the phone app") : share(`Ozark Float Guide: live river levels, access points, hazards and GPS for ${DATA.rivers.length} Ozark and Missouri rivers. Free. ${appLink()}`),
     start: () => { trip = {...ready, start: Date.now(), dist: 0, track: []}; alerted = {}; store.set("active", trip); render(); },
     end: () => { if (b.textContent !== "Tap again to end") { b.textContent = "Tap again to end"; return; } log.unshift({r: trip.r, a: trip.a, b: trip.b, start: trip.start, end: Date.now(), dist: trip.dist, note: ""}); store.set("log", log); trip = null; store.set("active", null); stopGPS(); location.hash = "trips"; toast("Float saved to your log"); },
     where: async () => { try { const l = await fixOnce(); share(`I'm here: ${l[0].toFixed(5)}, ${l[1].toFixed(5)}\nhttps://maps.google.com/?q=${l[0].toFixed(5)},${l[1].toFixed(5)}`); } catch { noGPS(); } },
