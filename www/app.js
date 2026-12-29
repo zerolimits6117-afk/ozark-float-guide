@@ -349,13 +349,13 @@ function gaugeBox(gid) {
   <p class="small mute">Read ${ago(ageH(v))}${h ? `. Typical this week: ${fmt(h.m[W])} cfs` : ""}${v.tc != null ? `. Water ${Math.round(v.tc * 1.8 + 32)}°F` : ""}. Range source: ${esc(g.src)}. <a href="https://waterdata.usgs.gov/monitoring-location/USGS-${gid}/" target="_blank" rel="noopener">See it on USGS</a></p></div>`;
 }
 function vRiver(r) {
-  const T = [["plan", "Plan"], ["bike", "Bike route"], ["points", "Access"], ["camp", "Camping"], ["out", "Outfitters"], ["weather", "Weather"], ["weeks", "Best months"], ["fish", "Fishing"]];
+  const T = [["plan", "Plan"], ["bike", "Bike route"], ["points", "Access"], ["camp", "Camping"], ["out", "Outfitters"], ["weather", "Weather"], ["weeks", "Best months"], ["fish", "Fishing"], ["story", "History"]];
   V.innerHTML = `<header class="rh"><a class="back" href="#rivers">‹ All rivers</a><h1>${esc(r.name)}</h1><p>${esc(r.blurb)}</p><p class="small" id="away">${awayText(r)}</p>${DATA.video?.[r.id] ? `<a class="btn vid" target="_blank" rel="noopener" href="https://www.youtube.com/watch?v=${esc(DATA.video[r.id])}">Watch us float this river</a>` : ""}</header>
   ${r.gauges.length > 1 ? gaugeBox(gaugeFor(r, planOf(r).a.mi)) : gaugeBox(r.gauges[0][0])}
   <div class="pad small mute"><p>${esc(r.gnote)}${r.approx ? " Mile numbers on this river are estimates." : ""}</p></div>
   <div class="pad"><button class="btn bk" data-act="bike"><svg viewBox="0 0 32 20" aria-hidden="true"><circle cx="7" cy="13" r="5.5"/><circle cx="25" cy="13" r="5.5"/><path d="M7 13l5-8h9l4 8M12 5l4 8h-9M16 13l5-8M10 3h4M20 2h4"/></svg>Bike route</button></div>
   <div class="jump" role="tablist">${T.map(([k, t]) => `<button role="tab" data-part="${k}" aria-selected="${part === k}">${t}</button>`).join("")}</div><div class="pad" id="part"></div>`;
-  ({plan: pPlan, bike: pBike, points: pPoints, camp: pCamp, out: pOut, weather: pWeather, weeks: pWeeks, fish: pFish})[part](r, document.getElementById("part"));
+  ({plan: pPlan, bike: pBike, points: pPoints, camp: pCamp, out: pOut, weather: pWeather, weeks: pWeeks, fish: pFish, story: pStory})[part](r, document.getElementById("part"));
 }
 function pPlan(r, E) {
   const {a, b, ok, mi} = planOf(r), opt = s => r.pts.filter(canUse).map(p => `<option value="${p.i}"${p === s ? " selected" : ""}>${p.mi} · ${esc(p.name)}</option>`).join("");
@@ -496,6 +496,13 @@ function pFish(r, E) {
   const F = fishOf(r), loose = /(^|, |and )(sunfish|catfish)/i.test(r.fish.species);
   E.innerHTML = `<h2>${MONTHS[now.getMonth()]}: what to expect</h2><p>${SEASON[now.getMonth()]}</p><h2>What's here</h2><p>${esc(r.fish.species)}.</p>${F.length ? `<div class="fish">${F.map(f => `<figure><div${f[4] ? ' class="ph"' : ""}><img src="${f[2]}" alt="${esc(f[0])}" decoding="async"></div><figcaption><b>${esc(f[0])}</b>${esc(f[3])}</figcaption></figure>`).join("")}</div>${loose ? `<p class="small mute">Where the list only says sunfish or catfish, the pictures show common kinds.</p>` : ""}` : ""}<p>${esc(r.fish.notes)}</p>${r.fish.reg ? `<div class="note">${esc(r.fish.reg)}</div>` : ""}<div class="pb"><a target="_blank" rel="noopener" href="${{MO: "https://mdc.mo.gov/fishing", AR: "https://www.agfc.com/fishing/", OK: "https://www.wildlifedepartment.com/fishing"}[r.state]}">Rules and licenses</a></div>${F.length ? `<p class="small mute">Pictures from <a target="_blank" rel="noopener" href="https://commons.wikimedia.org/wiki/Category:Duane_Raver">Wikimedia Commons</a>: Duane Raver and others, U.S. Fish and Wildlife Service.${F.some(f => f[0] === "Ozark bass") ? ` Ozark bass by <a target="_blank" rel="noopener" href="https://commons.wikimedia.org/wiki/File:Ambloplites_constellatus.jpg">kristofz</a>, <a target="_blank" rel="noopener" href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.` : ""} Check the rules before you keep a fish.</p>` : ""}`;
   E.querySelectorAll(".fish img").forEach(m => m.onerror = () => { m.parentNode.textContent = PREVIEW ? "Picture shows in the phone app" : "Picture needs a signal the first time"; });
+}
+const STORY = {r: ["On record", "good"], n: ["On record, but near the river", "na"], l: ["Legend", "low"]};
+function pStory(r, E) {
+  const x = DATA.story[r.id];
+  if (!x) { E.innerHTML = `<h2>No confirmed story yet</h2><p>We haven't confirmed one for this river yet, so this is blank instead of a guess. The county historical society or library is the best place to ask.</p>`; return; }
+  const [name, cls] = STORY[x.k];
+  E.innerHTML = `<h2>${esc(x.t)}</h2><div class="st ${cls}">${name}</div><p>${esc(x.s)}</p><h2>What you can see</h2><p>${esc(x.v)}</p><div class="note">Leave relics where they are, and ask before you cross private land.</div><p class="small mute">Checked December 2026. Sources: ${x.src.map(([t, u]) => `<a target="_blank" rel="noopener" href="${esc(u)}">${esc(t)}</a>`).join(", ")}.</p>`;
 }
 function vMap() {
   V.innerHTML = `<div id="amap" class="map" style="margin:0;height:calc(100dvh - var(--tab))"></div>`; V.style.paddingBottom = "0";
