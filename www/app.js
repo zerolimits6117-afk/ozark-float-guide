@@ -501,8 +501,8 @@ const STORY = {r: ["On record", "good"], n: ["On record, but near the river", "n
 function pStory(r, E) {
   const x = DATA.story[r.id];
   if (!x) { E.innerHTML = `<h2>No confirmed story yet</h2><p>We haven't confirmed one for this river yet, so this is blank instead of a guess. The county historical society or library is the best place to ask.</p>`; return; }
-  const [name, cls] = STORY[x.k];
-  E.innerHTML = `<h2>${esc(x.t)}</h2><div class="st ${cls}">${name}</div><p>${esc(x.s)}</p><h2>What you can see</h2><p>${esc(x.v)}</p><div class="note">Leave relics where they are, and ask before you cross private land.</div><p class="small mute">Checked December 2026. Sources: ${x.src.map(([t, u]) => `<a target="_blank" rel="noopener" href="${esc(u)}">${esc(t)}</a>`).join(", ")}.</p>`;
+  const one = y => { const [name, cls] = STORY[y.k]; return `<h2>${esc(y.t)}</h2><div class="st ${cls}">${name}</div><p>${esc(y.s)}</p>${y.v ? `<p><b>What you can see:</b> ${esc(y.v)}</p>` : ""}<p class="small mute">Checked ${esc(y.d || "December 2026")}. Sources: ${y.src.map(([t, u]) => `<a target="_blank" rel="noopener" href="${esc(u)}">${esc(t)}</a>`).join(", ")}.</p>`; };
+  E.innerHTML = `${[x, ...(x.more || [])].map(one).join("")}<div class="note">Leave relics where they are, and ask before you cross private land.</div>`;
 }
 function vMap() {
   V.innerHTML = `<div id="amap" class="map" style="margin:0;height:calc(100dvh - var(--tab))"></div>`; V.style.paddingBottom = "0";
