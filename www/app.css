@@ -102,3 +102,4 @@ ol.pts li.sel::before{background:var(--sand);border-color:var(--sand)}
 /* search */
 .find{padding:14px 16px 0}.find input{width:100%;min-height:50px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);padding:8px 14px;font-size:17px}
 .rv[hidden]{display:none}.hit:empty{display:none}.rh .vid{background:#f4b942;color:#14242a;display:block;text-align:center;margin-top:12px;text-decoration:none}
+.flowkey{display:flex;align-items:center;gap:4px;font:700 14px Source,sans-serif;color:#0a3440;background:#fffdf6;border-radius:8px;padding:4px 9px 4px 6px;box-shadow:0 1px 4px #0005;pointer-events:none}.flowkey svg{width:16px;height:16px;fill:none;stroke:#0b5c8a;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}

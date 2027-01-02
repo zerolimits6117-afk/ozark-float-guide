@@ -206,6 +206,30 @@ function mkMap(id) {
   maps.push(m); return m;
 }
 const line = (m, pts, o) => L.polyline(pts, o).addTo(m);
+// Arrows that point downstream. Every r.line already runs from the upstream end down, so the arrow follows the line. Spaced in screen pixels and redrawn as the map moves.
+const FLOW_GAP = 90, FLOW_KEY = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3l6 5-6 5"/></svg>River flow`;
+function flow(m, rivers, spots = []) {
+  const o = {interactive: false, smoothFactor: 0, lineJoin: "round", lineCap: "round"}, under = L.polyline([], {...o, color: "#fff", weight: 7}), top = L.polyline([], {...o, color: "#0b5c8a", weight: 3.5});
+  const draw = () => {
+    const z = m.getZoom(), v = m.getPixelBounds(), sz = m.getSize(), x0 = v.min.x - sz.x / 2, x1 = v.max.x + sz.x / 2, y0 = v.min.y - sz.y / 2, y1 = v.max.y + sz.y / 2, out = [], put = [], keep = spots.map(p => m.project(p, z));
+    const near = (q, a, d) => a.some(k => Math.abs(k.x - q.x) < d && Math.abs(k.y - q.y) < d && Math.hypot(k.x - q.x, k.y - q.y) < d);
+    for (const r of rivers) {
+      const w = r.line.map(p => m.project(p, z)), c = [0]; for (let i = 1; i < w.length; i++) c.push(c[i - 1] + w[i].distanceTo(w[i - 1]));
+      const len = c.at(-1); if (len < 26) continue;
+      const at = d => { d = Math.max(0, Math.min(len, d)); let lo = 0, hi = c.length - 1; while (hi - lo > 1) { const k = lo + hi >> 1; if (c[k] <= d) lo = k; else hi = k; } const t = (d - c[lo]) / ((c[hi] - c[lo]) || 1); return L.point(w[lo].x + t * (w[hi].x - w[lo].x), w[lo].y + t * (w[hi].y - w[lo].y)); };
+      const n = Math.max(1, Math.round(len / FLOW_GAP)), st = len / n;
+      for (let i = 1, k = 0; i < w.length; i++) { // only the stretches on screen
+        const skip = Math.max(w[i].x, w[i - 1].x) < x0 || Math.min(w[i].x, w[i - 1].x) > x1 || Math.max(w[i].y, w[i - 1].y) < y0 || Math.min(w[i].y, w[i - 1].y) > y1;
+        for (; k < n && (k + .5) * st <= c[i]; k++) { if (skip) continue;
+          const d = (k + .5) * st, q = at(d); if (q.x < x0 || q.x > x1 || q.y < y0 || q.y > y1 || near(q, keep, 17) || near(q, put, 40)) continue;
+          const a = at(d - 9), b = at(d + 9), g = Math.hypot(b.x - a.x, b.y - a.y); if (g < 7) continue; // too tight a bend to point anywhere
+          const ux = (b.x - a.x) / g, uy = (b.y - a.y) / g, P = (f, sd) => m.unproject(L.point(q.x + ux * f - uy * sd, q.y + uy * f + ux * sd), z);
+          put.push(q); out.push([P(-4, -7), P(5, 0), P(-4, 7)]); } } }
+    under.setLatLngs(out); top.setLatLngs(out);
+  };
+  const key = L.control({position: "bottomleft"}); key.onAdd = () => { const d = L.DomUtil.create("div", "flowkey"); d.innerHTML = FLOW_KEY; return d; }; key.addTo(m);
+  m.whenReady(() => { under.addTo(m); top.addTo(m); draw(); m.on("moveend", draw); }); // added only once the map has loaded: earlier, they stall the rivers drawn with them
+}
 function dots(m, r, a, b) {
   for (const p of r.pts) { const s = p === a || p === b;
     L.circleMarker(p.ll, {radius: s ? 11 : p.type === "landmark" ? 5 : 8, color: "#fff", weight: 2, fillColor: s ? "#f4b942" : COL[p.type], fillOpacity: 1}).addTo(m)
@@ -371,7 +395,7 @@ function pPlan(r, E) {
   <div class="map" id="rmap"></div>${mapBox(r)}<p class="small mute">Gold is your float.${bk ? ` The ${bk.x ? "green, orange and red line is" : "gray dashes are"} the bike ride back to the put-in, ${bk.hrs ? `about ${dur(bk.hrs)} with ${bk.up.toLocaleString()} ft of climbing` : `about ${dur(bk.mi / 10)} at 10 mph`}${bk.sum ? " and pieced together, so a shorter road may exist" : ""}. ${bk.x ? "Green is easy or downhill, orange is a 4 to 8% climb and red is steeper than 8%, same as the hill graph." : "Its hill colors show up once the hills have been checked, which needs a signal."} Many of these roads are gravel with no shoulder.` : ""} Access spots can be off by a few hundred yards. Pins marked as estimated can be off by a mile or more, so check a map before you drive.</p>
   <div class="two"><a class="btn" target="_blank" rel="noopener" href="${gmap(a)}">Drive to put-in</a><a class="btn" target="_blank" rel="noopener" href="${gmap(b)}">Drive to take-out</a></div>` : `<div class="warn">Pick a take-out downstream of your put-in. Mile numbers go up as you head downstream.</div>`}`;
   E.querySelector("#pace").value = String(pace);
-  if (ok) { const m = mkMap("rmap"); line(m, r.line, {color: "#2b8cbe", weight: 4}); const f = floatLine(r, a, b); line(m, f, {color: "#0a3440", weight: 11, opacity: .4}); const g = line(m, f, {color: "#f4b942", weight: 7}); if (bk) bikeLine(m, bk); dots(m, r, a, b); m.fitBounds(g.getBounds(), {padding: [26, 26]});
+  if (ok) { const m = mkMap("rmap"); line(m, r.line, {color: "#2b8cbe", weight: 4}); const f = floatLine(r, a, b); line(m, f, {color: "#0a3440", weight: 11, opacity: .4}); const g = line(m, f, {color: "#f4b942", weight: 7}); if (bk) bikeLine(m, bk); flow(m, [r], r.pts.map(p => p.ll)); dots(m, r, a, b); m.fitBounds(g.getBounds(), {padding: [26, 26]});
     if (!bk?.x) hillsFor(r, a, b).then(() => { const p = planOf(r); if (part === "plan" && route === r.id && E.isConnected && p.a === a && p.b === b && bikeFor(r, a, b)?.x && !E.contains(document.activeElement)) render(true); }, () => {}); }
 }
 // Draws the ride in the hill graph's colors, or gray dashes until the hills are known.
@@ -413,14 +437,14 @@ async function pBike(r, E) {
     <div class="map" id="bmap"></div><div class="two"><button class="btn" data-act="ride">${bikeWatch != null ? "Stop following" : "Follow my ride"}</button><a class="btn alt" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&origin=${b.ll.join(",")}&destination=${a.ll.join(",")}&waypoints=${encodeURIComponent(pick)}&travelmode=bicycling">Google Maps</a></div><p id="rideinfo" class="st na" hidden></p>
     <h2>What the ride is like</h2><ul class="ride"><li>Steepest stretch is about ${x.max}%${x.walk >= .1 ? `. Expect to push the bike for around ${x.walk} mi` : ""}.</li><li>${x.busy >= .1 ? `<b>${x.busy} mi on a main highway.</b> Wear bright colors and use lights.` : "No main highways."}</li><li>${x.loose >= .1 ? `${x.loose} mi of gravel or dirt.` : "No gravel shown on the map."}${x.unk >= .1 ? ` Another ${x.unk} mi doesn't say, so plan on some gravel.` : ""}</li>${x.foot >= .1 ? `<li><b>${x.foot} mi may be closed to bikes</b> or private. Walk the bike or find another way around.</li>` : ""}${x.ford ? `<li><b>Crosses a ford or low-water crossing.</b> Don't ride through moving water.</li>` : ""}</ul>
     <div class="note">Nobody has ridden this for the app yet. It's picked from map and elevation data, so check for private roads, dogs and closed bridges before you count on it.</div><p class="small mute">Compares up to four routes by hills, surface and highway traffic. Saved on this phone for when you have no signal. Routes by <a href="https://brouter.de" target="_blank" rel="noopener">BRouter</a>, roads from OpenStreetMap.</p>`;
-    const m = mkMap("bmap"); res.r.forEach(y => { if (y !== x) line(m, y.ll, {color: "#6d787b", weight: 4, opacity: .6}); }); line(m, r.line, {color: "#2b8cbe", weight: 3}); const g = line(m, x.ll, {color: "#14262b", weight: 10}); hillRuns(x).forEach(s => line(m, s.pts, {color: s.c, weight: 6}));
+    const m = mkMap("bmap"); res.r.forEach(y => { if (y !== x) line(m, y.ll, {color: "#6d787b", weight: 4, opacity: .6}); }); line(m, r.line, {color: "#2b8cbe", weight: 3}); const g = line(m, x.ll, {color: "#14262b", weight: 10}); hillRuns(x).forEach(s => line(m, s.pts, {color: s.c, weight: 6})); flow(m, [r], [a.ll, b.ll]);
     for (const [p, t] of [[b, "Take-out: start riding"], [a, "Put-in: your car"]]) L.circleMarker(p.ll, {radius: 10, color: "#fff", weight: 2, fillColor: "#f4b942", fillOpacity: 1}).addTo(m).bindPopup(`<b>${t}</b><br>${esc(p.name)}`);
     m.fitBounds(g.getBounds(), {padding: [24, 24]}); bm = {m, x, dot: null}; };
   const sv = store.get(bikeKey(r, a, b), null); if (sv) { show(sv); if (Date.now() - sv.at < 60 * 864e5) return; }
   else E.innerHTML = top + `<p class="st na" style="margin-top:18px">Comparing roads and hills. This takes about 10 seconds…</p>`;
   if (hillJobs[bikeKey(r, a, b)]?.bad) delete hillJobs[bikeKey(r, a, b)];
   try { const res = await hillsFor(r, a, b); if (here_() && planOf(r).a === a && planOf(r).b === b) show(res); }
-  catch { if (!sv && here_()) { const o = bikeFor(r, a, b); E.innerHTML = top + `<div class="note"><b>Couldn't check the hills right now.</b> That needs a signal. ${o ? `Here's the basic route: ${o.mi} mi by road, without hill info.` : ""}</div><button class="btn" data-act="bike">Try again</button>${o ? `<div class="map" id="bmap"></div>` : ""}`; if (o) { const m = mkMap("bmap"), g = bikeLine(m, o); m.fitBounds(g.getBounds(), {padding: [24, 24]}); } } }
+  catch { if (!sv && here_()) { const o = bikeFor(r, a, b); E.innerHTML = top + `<div class="note"><b>Couldn't check the hills right now.</b> That needs a signal. ${o ? `Here's the basic route: ${o.mi} mi by road, without hill info.` : ""}</div><button class="btn" data-act="bike">Try again</button>${o ? `<div class="map" id="bmap"></div>` : ""}`; if (o) { const m = mkMap("bmap"); line(m, r.line, {color: "#2b8cbe", weight: 3}); const g = bikeLine(m, o); flow(m, [r], [a.ll, b.ll]); m.fitBounds(g.getBounds(), {padding: [24, 24]}); } } }
 }
 let bm = null;
 function stopRide() { if (bikeWatch != null) navigator.geolocation.clearWatch(bikeWatch); bikeWatch = null; }
@@ -511,6 +535,7 @@ function vMap() {
     L.polyline(r.line, {color: c, weight: 6}).addTo(all).bindPopup(`<b>${esc(r.name)}</b><br>${rating(r.gauges[0][0]).text}<a class="btn" href="#${r.id}">Open river</a>`);
     L.marker(r.line[r.line.length >> 1], {icon: L.divIcon({className: "nm", iconSize: null, html: `<span>${esc(r.name.replace(/ (River|Creek|National River|of the White)$/, "").replace(" National", ""))}</span>`})}).addTo(names).on("click", () => { location.hash = r.id; });
     for (const p of r.pts.filter(canUse)) L.circleMarker(p.ll, {radius: 5, color: "#fff", weight: 1.5, fillColor: COL[p.type], fillOpacity: 1}).addTo(spots).bindPopup(`<b>${esc(p.name)}</b><br>${esc(r.name)}, mile ${p.mi}<a class="btn" href="#${r.id}">Open river</a>`); }
+  flow(m, DATA.rivers);
   m.on("zoomend", () => m.getZoom() >= 11 ? spots.addTo(m) : spots.remove());
   m.fitBounds(all.getBounds(), {padding: [28, 28]});
   if (here) L.marker(here, {icon: L.divIcon({className: "me", iconSize: [22, 22]})}).addTo(m);
@@ -544,7 +569,7 @@ function status() {
 }
 function vFloat() {
   if (trip) { V.innerHTML = `<div id="fmap" class="map fmap"></div><div id="next"></div><section class="hud" id="hud"></section><div class="pad"><div class="two"><button class="btn alt" data-act="where">Send my location</button><button class="btn red" data-act="end">End float</button></div><p class="small mute">Keep the app open to track. Phones pause GPS when an app is closed or the screen is off, so this keeps your screen on. Bring a power bank and a dry bag. Hazard spots are placed by river mile and can be off, so always look ahead.</p></div>`;
-    const r = R[trip.r], a = r.pts[trip.a], b = r.pts[trip.b]; fm = mkMap("fmap"); line(fm, r.line, {color: "#2b8cbe", weight: 4}); const g = line(fm, floatLine(r, a, b), {color: "#f4b942", weight: 7}); dots(fm, r, a, b); trk = line(fm, trip.track.map(x => [x[0], x[1]]), {color: "#1b74e4", weight: 4}); meDot = null; fm.fitBounds(g.getBounds(), {padding: [20, 20]}); startGPS(); paintHud(); return; }
+    const r = R[trip.r], a = r.pts[trip.a], b = r.pts[trip.b]; fm = mkMap("fmap"); line(fm, r.line, {color: "#2b8cbe", weight: 4}); const g = line(fm, floatLine(r, a, b), {color: "#f4b942", weight: 7}); flow(fm, [r], r.pts.map(p => p.ll)); dots(fm, r, a, b); trk = line(fm, trip.track.map(x => [x[0], x[1]]), {color: "#1b74e4", weight: 4}); meDot = null; fm.fitBounds(g.getBounds(), {padding: [20, 20]}); startGPS(); paintHud(); return; }
   const r = ready && R[ready.r];
   V.innerHTML = `<div class="top"><h1>On the water</h1><p class="mute">Follow your float by GPS: miles to the take-out, when you'll get there, and what's coming up. It works without cell service.</p></div><div class="pad">${r ? (() => { const a = r.pts[ready.a], b = r.pts[ready.b], t = rating(gaugeFor(r, a.mi)); return `<h2>${esc(r.name)}</h2><p>${esc(a.name)} to ${esc(b.name)}</p><div class="facts"><div><b>${(b.mi - a.mi).toFixed(1)}</b><span>river miles</span></div><div><b>${dur((b.mi - a.mi) / pace)}</b><span>at ${pace} mph</span></div><div><b class="${t.cls}" style="font-size:18px">${t.text}</b></div></div>${t.cls === "high" ? `<div class="warn"><b>The river is too high.</b> Don't launch.</div>` : ""}<button class="btn sand" data-act="start">Start float</button>${mapBox(r)}<div class="two"><a class="btn alt" href="#${r.id}">Change it</a><button class="btn alt" data-act="share">Share plan</button></div>`; })() : `<div class="note">Pick a river and plan a float first. Then tap <b>Use this float on the water</b> and it shows up here.</div><a class="btn" href="#rivers">Choose a river</a>`}</div>`;
 }
